@@ -1,0 +1,253 @@
+export const SAVE_STORAGE_KEY = 'cheshm_karkas_save_v1';
+const LOOP_COUNT_STORAGE_KEY = 'cheshm_karkas_loop_count_v1';
+
+export type SaveActNumber = 1 | 2 | 3 | 4;
+
+export interface CheckpointSaveData {
+  version: 1;
+  act: SaveActNumber;
+  checkpointId: string;
+  checkpointLabel: {
+    fa: string;
+    en: string;
+  };
+  playerPosition: {
+    x: number;
+    y: number;
+    z: number;
+  };
+  playerRotationY: number;
+  inventory: string[];
+  cluesRead: string[];
+  puzzlesSolved: string[];
+  lanternOn: boolean;
+  loopCount: number;
+  updatedAt: string;
+}
+
+export interface SaveCheckpointInput {
+  act: SaveActNumber;
+  checkpointId: string;
+  checkpointLabel: {
+    fa: string;
+    en: string;
+  };
+  playerPosition: {
+    x: number;
+    y: number;
+    z: number;
+  };
+  playerRotationY: number;
+  inventory: string[];
+  cluesRead: string[];
+  puzzlesSolved: string[];
+  lanternOn: boolean;
+  loopCount?: number;
+}
+
+function isFiniteNum(v: unknown): v is number {
+  return typeof v === 'number' && Number.isFinite(v);
+}
+
+function isStringArray(v: unknown): v is string[] {
+  return Array.isArray(v) && v.every((item) => typeof item === 'string');
+}
+
+function parseAndValidateSave(raw: string | null): CheckpointSaveData | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as Partial<CheckpointSaveData>;
+    if (!parsed || typeof parsed !== 'object') return null;
+    if (parsed.version !== 1) return null;
+    if (parsed.act !== 1 && parsed.act !== 2 && parsed.act !== 3 && parsed.act !== 4) {
+      return null;
+    }
+    if (typeof parsed.checkpointId !== 'string' || !parsed.checkpointId.trim()) {
+      return null;
+    }
+    if (
+      !parsed.checkpointLabel ||
+      typeof parsed.checkpointLabel.fa !== 'string' ||
+      typeof parsed.checkpointLabel.en !== 'string'
+    ) {
+      return null;
+    }
+    if (
+      !parsed.playerPosition ||
+      !isFiniteNum(parsed.playerPosition.x) ||
+      !isFiniteNum(parsed.playerPosition.y) ||
+      !isFiniteNum(parsed.playerPosition.z)
+    ) {
+      return null;
+    }
+    if (!isFiniteNum(parsed.playerRotationY)) {
+      return null;
+    }
+    if (
+      !isStringArray(parsed.inventory) ||
+      !isStringArray(parsed.cluesRead) ||
+      !isStringArray(parsed.puzzlesSolved)
+    ) {
+      return null;
+    }
+
+    const loopCount =
+      isFiniteNum(parsed.loopCount) && parsed.loopCount >= 0
+        ? Math.floor(parsed.loopCount)
+        : 0;
+
+    return {
+      version: 1,
+      act: parsed.act,
+      checkpointId: parsed.checkpointId,
+      checkpointLabel: {
+        fa: parsed.checkpointLabel.fa,
+        en: parsed.checkpointLabel.en,
+      },
+      playerPosition: {
+        x: parsed.playerPosition.x,
+        y: parsed.playerPosition.y,
+        z: parsed.playerPosition.z,
+      },
+      playerRotationY: parsed.playerRotationY,
+      inventory: [...parsed.inventory],
+      cluesRead: [...parsed.cluesRead],
+      puzzlesSolved: [...parsed.puzzlesSolved],
+      lanternOn: Boolean(parsed.lanternOn),
+      loopCount,
+      updatedAt:
+        typeof parsed.updatedAt === 'string' && parsed.updatedAt
+          ? parsed.updatedAt
+          : new Date().toISOString(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+class SaveManager {
+  public getValidSave(): CheckpointSaveData | null {
+    if (typeof window === 'undefined') return null;
+    try {
+      const raw = window.localStorage.getItem(SAVE_STORAGE_KEY);
+      return parseAndValidateSave(raw);
+    } catch {
+      return null;
+    }
+  }
+
+  public hasValidSave(): boolean {
+    return this.getValidSave() !== null;
+  }
+
+  public getLoopCount(): number {
+    if (typeof window === 'undefined') return 0;
+    const currentSave = this.getValidSave();
+    if (currentSave && currentSave.loopCount > 0) {
+      return currentSave.loopCount;
+    }
+    try {
+      const storedLoop = window.localStorage.getItem(LOOP_COUNT_STORAGE_KEY);
+      const parsed = storedLoop ? Number.parseInt(storedLoop, 10) : 0;
+      return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+    } catch {
+      return 0;
+    }
+  }
+
+  private setPersistedLoopCount(loopCount: number): void {
+    if (typeof window === 'undefined') return;
+    try {
+      window.localStorage.setItem(
+        LOOP_COUNT_STORAGE_KEY,
+        String(Math.max(0, Math.floor(loopCount))),
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }
+
+  public saveCheckpoint(input: SaveCheckpointInput): CheckpointSaveData {
+    const loopCount =
+      typeof input.loopCount === 'number' && Number.isFinite(input.loopCount)
+        ? Math.max(0, Math.floor(input.loopCount))
+        : this.getLoopCount();
+
+    const payload: CheckpointSaveData = {
+      version: 1,
+      act: input.act,
+      checkpointId: input.checkpointId,
+      checkpointLabel: {
+        fa: input.checkpointLabel.fa,
+        en: input.checkpointLabel.en,
+      },
+      playerPosition: {
+        x: Number(input.playerPosition.x.toFixed(3)),
+        y: Number(input.playerPosition.y.toFixed(3)),
+        z: Number(input.playerPosition.z.toFixed(3)),
+      },
+      playerRotationY: Number(input.playerRotationY.toFixed(4)),
+      inventory: Array.from(new Set(input.inventory)),
+      cluesRead: Array.from(new Set(input.cluesRead)),
+      puzzlesSolved: Array.from(new Set(input.puzzlesSolved)),
+      lanternOn: Boolean(input.lanternOn),
+      loopCount,
+      updatedAt: new Date().toISOString(),
+    };
+
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage.setItem(SAVE_STORAGE_KEY, JSON.stringify(payload));
+        this.setPersistedLoopCount(loopCount);
+      } catch {
+        // Ignore private-browsing / quota errors
+      }
+    }
+
+    return payload;
+  }
+
+  /**
+   * Clears the active mid-game checkpoint (e.g. on Ending 1 Awakening or when confirming New Game).
+   */
+  public clearCheckpoint(resetLoopCount = false): void {
+    if (typeof window === 'undefined') return;
+    const currentLoopCount = this.getLoopCount();
+    try {
+      window.localStorage.removeItem(SAVE_STORAGE_KEY);
+      if (resetLoopCount) {
+        window.localStorage.removeItem(LOOP_COUNT_STORAGE_KEY);
+      } else {
+        this.setPersistedLoopCount(currentLoopCount);
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  /**
+   * Called when choosing "Continue" on Ending 2 (Denial / Eternal Loop):
+   * Increments loopCount and resets the saved checkpoint to Act 1 — The Living Room.
+   */
+  public incrementLoopAndResetToAct1(): CheckpointSaveData {
+    const nextLoopCount = this.getLoopCount() + 1;
+    this.setPersistedLoopCount(nextLoopCount);
+    return this.saveCheckpoint({
+      act: 1,
+      checkpointId: 'act1_start',
+      checkpointLabel: {
+        fa: 'پرده ۱ — اتاق نشیمن',
+        en: 'Act 1 — The Living Room',
+      },
+      playerPosition: { x: 0.25, y: 1.7, z: 0.75 },
+      playerRotationY: 0.14,
+      inventory: [],
+      cluesRead: [],
+      puzzlesSolved: [],
+      lanternOn: false,
+      loopCount: nextLoopCount,
+    });
+  }
+}
+
+export const saveManager = new SaveManager();

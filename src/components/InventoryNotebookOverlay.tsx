@@ -1,0 +1,593 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { X } from 'lucide-react';
+import { formatKeyHint, useKeybinds } from '../game/core/keybinds';
+import type {
+  HudSnapshot,
+  Inspect3DItemId,
+  InventoryItem,
+  Language,
+} from '../game/types';
+
+interface InventoryNotebookOverlayProps {
+  hud: HudSnapshot;
+  lang: Language;
+  onClose: () => void;
+  onUseItem: (id: Inspect3DItemId) => void;
+  onDropItem: (id: Inspect3DItemId) => void;
+}
+
+const CARD_TILTS = [-2.6, 2.1, -1.4, 2.7, -2.1, 1.5, -2.8, 2.3, -1.7, 1.9, -2.2, 2.4, -1.5];
+
+const DOSSIER_LORE_FA: Record<string, string> = {
+  brass_lantern:
+    'فانوس برنجیِ قدیمی با شاتر فلزی؛ تنها نور مطمئن در راهروهای تاریک عمارت است، اما شعله‌ی تند آن سایه‌ها را بیدار می‌کند و ضربان قلب را بالا می‌برد.',
+  clue_photo:
+    'پرتره‌ای ترک‌خورده از ساکنان پیشین عمارت. در پشت قاب چوبی، چند رقمِ خراشیده با ناخن یا تیغ حک شده که به رمز جعبه قفل‌دار اشاره دارد.',
+  clue_prescription:
+    'نسخه‌ای مچاله‌شده با مهرِ بیمارستان و خطی لرزان؛ نشانه‌هایی از بی‌خوابیِ مزمن، توهم شنیداری و وسواس نسبت به صدای تپش قلب در آن ثبت شده است.',
+  smoked_lens:
+    'عدسی شیشه‌ایِ دودی و تراش‌خورده که نور تیز فانوس را ملایم و خفه می‌کند تا بدون برانگیختنِ سایه‌ها در تاریکی ببینید.',
+  brass_oil_can:
+    'روغن‌دان برنجیِ سنگین و پر از روغن چراغ. بوی تند پارافین و دوده‌ی کهنه می‌دهد و برای راه‌اندازی کامل فانوس لازم است.',
+  study_doctor_note:
+    'برگه‌ی پیگیری بالینیِ بیمارستان رازی که روی میز مطالعه رها شده بود. با برگرداندن و وارونه‌خوانیِ آن، جمله‌ی پنهان آشکار می‌شود.',
+  archive_ledger:
+    'دفترچه‌ی چرمی بایگانی با نشان کرکس؛ برگه‌های پاره‌شده‌ی آن در اتاق مطالعه پراکنده شده‌اند و چیدن کاملشان نقشه‌ی پرونده را فاش می‌کند.',
+  rusty_kitchen_key:
+    'کلید آهنیِ زنگ‌زده که از میان کتاب توخالی پیدا شد؛ دندانه‌های زنگارگرفته‌اش دقیقاً با قفل درِ آشپزخانه‌ی قدیمی جفت می‌شود.',
+  crimson_morse_book:
+    'جلد زرشکیِ ضخیم با خطوط نقطه و خط مورسِ خراشیده روی چرم. ریتم ضربات مخفی شده در آن به زمان ساعتِ پدربزرگ اشاره دارد.',
+  iron_crowbar:
+    'دیلم آهنیِ سنگین و خمیده؛ لبه‌ی پهن آن می‌تواند توری‌های زنگ‌زده و تخته‌های میخ‌کوب‌شده‌ی کف اتاق را از جا بِکَند.',
+  brass_stairwell_key:
+    'کلید برنجیِ سنگین که زیر توری چاه ظرفشویی پنهان شده بود؛ راه پله‌های زیرزمین و طبقه‌ی بالا را باز می‌کند.',
+  oldman_pocket_watch:
+    'ساعت جیبیِ طلاییِ پیرمرد که عقربه‌هایش برای همیشه روی ۳:۰۰ بامداد ایستاده‌اند؛ شیشه‌اش ترک برداشته اما تیک‌تاک خیالی‌اش در سر می‌پیچد.',
+  oldman_eyeglasses:
+    'عینک سیمیِ قدیمی با شیشه‌های خش‌دار؛ آخرین یادگار پیرمرد که همراه ساعت باید زیر تخته‌های کف پنهان شود.',
+};
+
+const DOSSIER_LORE_EN: Record<string, string> = {
+  brass_lantern:
+    'A weathered shuttered brass oil lantern. Its dim glare keeps the dark at bay, though harsh light heightens dread and draws unseen attention.',
+  clue_photo:
+    'A cracked family portrait. Scratched into the wooden backing are faint digits pointing toward the brass lockbox.',
+  clue_prescription:
+    'A crumpled clinical prescription noting chronic insomnia, auditory fixation, and a recurring obsession with a beating heart beneath the boards.',
+  smoked_lens:
+    'Cut smoked glass designed to fit the brass lantern shutter, softening glare so you can search quietly without raising your pulse.',
+  brass_oil_can:
+    'A tarnished brass spouted oil can filled with lamp oil, smelling sharply of kerosene and old soot.',
+  study_doctor_note:
+    'A Razi Hospital clinical follow-up slip left on the study desk. Inspecting it closely from another angle reveals hidden handwriting.',
+  archive_ledger:
+    'A leather-bound archive dossier stamped with the vulture crest. Recovering its torn scraps lets you reassemble the full record.',
+  rusty_kitchen_key:
+    'A corroded iron key pulled from the hollow book in the study; its worn teeth fit the locked Old Kitchen door.',
+  crimson_morse_book:
+    'A heavy crimson leather volume scored with Morse dashes and dots—a silent rhythmic clue tied to the grandfather clock.',
+  iron_crowbar:
+    'A forged iron crowbar with a curved pry claw, heavy enough to wrench loose rusted sink grates and nailed floorboards.',
+  brass_stairwell_key:
+    'A heavy ornate brass key retrieved from beneath the kitchen drain grate, unlocking the basement stairwell passage.',
+  oldman_pocket_watch:
+    'The Old Man’s golden pocket watch, frozen at 3:00 AM. Even stopped, its phantom ticking lingers in the silence.',
+  oldman_eyeglasses:
+    'Tarnished wire-framed spectacles belonging to the Old Man—evidence that must be concealed beneath the floorboards.',
+};
+
+function renderInkSketch(id: Inspect3DItemId): React.ReactNode {
+  const ink = '#241A13';
+  const rust = '#7C2E22';
+  const wash = 'rgba(72, 52, 34, 0.16)';
+
+  switch (id) {
+    case 'brass_lantern':
+      return (
+        <svg viewBox="0 0 96 96" className="h-full w-full" aria-hidden="true">
+          <circle cx="48" cy="18" r="7" fill="none" stroke={ink} strokeWidth="2.2" />
+          <path d="M36 27 H60 L56 34 H40 Z" fill={wash} stroke={ink} strokeWidth="2" />
+          <rect x="33" y="34" width="30" height="36" rx="2" fill={wash} stroke={ink} strokeWidth="2.2" />
+          <line x1="40" y1="34" x2="40" y2="70" stroke={ink} strokeWidth="1.6" />
+          <line x1="56" y1="34" x2="56" y2="70" stroke={ink} strokeWidth="1.6" />
+          <path d="M48 44 C52 50 53 56 48 61 C43 56 44 50 48 44 Z" fill={rust} opacity="0.72" />
+          <path d="M30 70 H66 L62 78 H34 Z" fill={wash} stroke={ink} strokeWidth="2.2" />
+          <path d="M22 48 L28 48 M68 48 L74 48" stroke={ink} strokeWidth="1.3" strokeDasharray="2 2" />
+        </svg>
+      );
+    case 'clue_photo':
+      return (
+        <svg viewBox="0 0 96 96" className="h-full w-full" aria-hidden="true">
+          <rect x="22" y="16" width="52" height="64" fill={wash} stroke={ink} strokeWidth="2.4" />
+          <rect x="28" y="22" width="40" height="52" fill="none" stroke={ink} strokeWidth="1.4" />
+          <circle cx="48" cy="40" r="9" fill="none" stroke={ink} strokeWidth="1.8" />
+          <path d="M34 67 C36 55 60 55 62 67" fill="none" stroke={ink} strokeWidth="1.8" />
+          <path d="M32 28 L55 56 M44 45 L61 36" stroke={rust} strokeWidth="1.5" strokeLinecap="round" />
+          <text x="48" y="71" textAnchor="middle" fontSize="8" fill={ink} fontFamily="monospace">8·1·2</text>
+        </svg>
+      );
+    case 'clue_prescription':
+    case 'study_doctor_note':
+      return (
+        <svg viewBox="0 0 96 96" className="h-full w-full" aria-hidden="true">
+          <path d="M25 18 H63 L72 27 V78 H25 Z" fill={wash} stroke={ink} strokeWidth="2.1" />
+          <path d="M63 18 V27 H72" fill="none" stroke={ink} strokeWidth="1.8" />
+          <path d="M33 34 H56 M33 43 H63 M33 52 H58 M33 61 H49" stroke={ink} strokeWidth="1.7" strokeLinecap="round" />
+          <circle cx="58" cy="64" r="8" fill="none" stroke={rust} strokeWidth="1.6" strokeDasharray="3 1.5" />
+          <path d="M33 70 C39 67 44 72 50 69" fill="none" stroke={ink} strokeWidth="1.4" />
+        </svg>
+      );
+    case 'smoked_lens':
+      return (
+        <svg viewBox="0 0 96 96" className="h-full w-full" aria-hidden="true">
+          <circle cx="48" cy="48" r="26" fill={wash} stroke={ink} strokeWidth="2.6" />
+          <circle cx="48" cy="48" r="20" fill="rgba(26, 20, 16, 0.25)" stroke={ink} strokeWidth="1.5" />
+          <path d="M36 37 L46 27 M34 49 L55 28" stroke="#F4ECD9" strokeWidth="1.6" opacity="0.6" />
+          <circle cx="48" cy="21" r="2.2" fill={ink} />
+          <circle cx="48" cy="75" r="2.2" fill={ink} />
+        </svg>
+      );
+    case 'brass_oil_can':
+      return (
+        <svg viewBox="0 0 96 96" className="h-full w-full" aria-hidden="true">
+          <path d="M32 42 L42 30 H54 L62 42 V72 H32 Z" fill={wash} stroke={ink} strokeWidth="2.2" />
+          <path d="M43 30 V23 H53 V30" fill="none" stroke={ink} strokeWidth="2" />
+          <path d="M62 46 L78 30 L81 33 L62 54" fill="none" stroke={ink} strokeWidth="2.1" strokeLinejoin="round" />
+          <path d="M32 46 C20 46 20 66 32 66" fill="none" stroke={ink} strokeWidth="2.1" />
+          <path d="M40 53 H54" stroke={rust} strokeWidth="1.5" />
+        </svg>
+      );
+    case 'archive_ledger':
+    case 'crimson_morse_book':
+      return (
+        <svg viewBox="0 0 96 96" className="h-full w-full" aria-hidden="true">
+          <path d="M26 20 H66 V76 H26 C22 76 20 73 20 69 V27 C20 23 22 20 26 20 Z" fill={id === 'crimson_morse_book' ? 'rgba(124,46,34,0.22)' : wash} stroke={ink} strokeWidth="2.3" />
+          <line x1="29" y1="20" x2="29" y2="76" stroke={ink} strokeWidth="1.7" />
+          <rect x="66" y="42" width="7" height="12" fill={wash} stroke={ink} strokeWidth="1.7" />
+          {id === 'crimson_morse_book' ? (
+            <path d="M38 38 H56 M38 47 H44 M49 47 H56 M38 56 H50" stroke={rust} strokeWidth="2.2" strokeLinecap="round" />
+          ) : (
+            <>
+              <path d="M36 44 Q48 34 60 44 Q48 54 36 44 Z" fill="none" stroke={ink} strokeWidth="1.8" />
+              <circle cx="48" cy="44" r="3" fill={rust} />
+            </>
+          )}
+        </svg>
+      );
+    case 'rusty_kitchen_key':
+    case 'brass_stairwell_key':
+      return (
+        <svg viewBox="0 0 96 96" className="h-full w-full" aria-hidden="true">
+          <circle cx="30" cy="48" r="13" fill={wash} stroke={id === 'rusty_kitchen_key' ? rust : ink} strokeWidth="2.4" />
+          <circle cx="30" cy="48" r="6" fill="none" stroke={ink} strokeWidth="1.5" />
+          <line x1="43" y1="48" x2="77" y2="48" stroke={ink} strokeWidth="2.8" strokeLinecap="round" />
+          <path d="M62 48 V61 M70 48 V58 M76 48 V62" stroke={ink} strokeWidth="2.4" strokeLinecap="round" />
+          {id === 'rusty_kitchen_key' && (
+            <path d="M50 44 L54 52 M65 44 L67 51" stroke={rust} strokeWidth="1.4" />
+          )}
+        </svg>
+      );
+    case 'iron_crowbar':
+      return (
+        <svg viewBox="0 0 96 96" className="h-full w-full" aria-hidden="true">
+          <path
+            d="M22 72 L64 30 C70 24 77 25 78 32 C78 36 74 39 70 37"
+            fill="none"
+            stroke={ink}
+            strokeWidth="4.2"
+            strokeLinecap="round"
+          />
+          <path d="M18 76 L26 68 M16 72 L22 78" stroke={rust} strokeWidth="2.1" strokeLinecap="round" />
+          <line x1="36" y1="58" x2="54" y2="40" stroke="#F4ECD9" strokeWidth="1" opacity="0.55" />
+        </svg>
+      );
+    case 'oldman_pocket_watch':
+      return (
+        <svg viewBox="0 0 96 96" className="h-full w-full" aria-hidden="true">
+          <circle cx="48" cy="20" r="5" fill="none" stroke={ink} strokeWidth="2" />
+          <rect x="44" y="25" width="8" height="5" fill={wash} stroke={ink} strokeWidth="1.8" />
+          <circle cx="48" cy="54" r="24" fill={wash} stroke={ink} strokeWidth="2.5" />
+          <circle cx="48" cy="54" r="19" fill="none" stroke={ink} strokeWidth="1.2" strokeDasharray="1.5 3.5" />
+          <line x1="48" y1="54" x2="48" y2="40" stroke={ink} strokeWidth="2.2" strokeLinecap="round" />
+          <line x1="48" y1="54" x2="38" y2="54" stroke={rust} strokeWidth="2" strokeLinecap="round" />
+          <path d="M36 42 L51 58 L62 66" stroke={ink} strokeWidth="1.1" opacity="0.65" />
+        </svg>
+      );
+    case 'oldman_eyeglasses':
+      return (
+        <svg viewBox="0 0 96 96" className="h-full w-full" aria-hidden="true">
+          <circle cx="32" cy="54" r="13" fill={wash} stroke={ink} strokeWidth="2.2" />
+          <circle cx="64" cy="54" r="13" fill={wash} stroke={ink} strokeWidth="2.2" />
+          <path d="M45 52 Q48 47 51 52" fill="none" stroke={ink} strokeWidth="2.1" />
+          <path d="M19 52 L28 31 M77 52 L68 31" stroke={ink} strokeWidth="1.8" strokeLinecap="round" />
+          <path d="M26 49 L35 58 M60 47 L69 57" stroke={rust} strokeWidth="1.2" opacity="0.7" />
+        </svg>
+      );
+    default:
+      return (
+        <svg viewBox="0 0 96 96" className="h-full w-full" aria-hidden="true">
+          <rect x="26" y="20" width="44" height="56" fill={wash} stroke={ink} strokeWidth="2" />
+          <path d="M34 36 H62 M34 48 H58 M34 60 H50" stroke={ink} strokeWidth="1.8" />
+        </svg>
+      );
+  }
+}
+
+export const InventoryNotebookOverlay: React.FC<InventoryNotebookOverlayProps> = ({
+  hud,
+  lang,
+  onClose,
+  onUseItem,
+  onDropItem,
+}) => {
+  const isFa = lang === 'fa';
+  const keybinds = useKeybinds();
+  const collectedItems = useMemo(
+    () => hud.inventory.filter((item) => item.collected),
+    [hud.inventory],
+  );
+
+  const [selectedId, setSelectedId] = useState<Inspect3DItemId | null>(
+    () => collectedItems[0]?.id ?? null,
+  );
+
+  // Keep a valid item selected whenever items are collected or dropped
+  const selectedItem: InventoryItem | null = useMemo(() => {
+    if (collectedItems.length === 0) return null;
+    return collectedItems.find((item) => item.id === selectedId) ?? collectedItems[0];
+  }, [collectedItems, selectedId]);
+
+  useEffect(() => {
+    if (!hud.inventoryOpen) return;
+    if (!selectedId || !collectedItems.some((item) => item.id === selectedId)) {
+      setSelectedId(collectedItems[0]?.id ?? null);
+    }
+  }, [hud.inventoryOpen, collectedItems, selectedId]);
+
+  // Press G to drop/dispose currently selected item onto the floor
+  useEffect(() => {
+    if (!hud.inventoryOpen || !selectedItem) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.code === 'KeyG' && !e.repeat) {
+        e.preventDefault();
+        e.stopPropagation();
+        onDropItem(selectedItem.id);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [hud.inventoryOpen, selectedItem, onDropItem]);
+
+  const getItemTitle = (item: InventoryItem) => (isFa ? item.nameFa : item.nameEn);
+
+  const getItemDescription = (item: InventoryItem) => {
+    const lore = isFa ? DOSSIER_LORE_FA[item.id] : DOSSIER_LORE_EN[item.id];
+    if (lore) return lore;
+    return isFa ? item.descFa : item.descEn;
+  };
+
+  return (
+    <div
+      style={{
+        paddingTop: 'max(0.5rem, env(safe-area-inset-top, 0px))',
+        paddingBottom: 'max(0.5rem, env(safe-area-inset-bottom, 0px))',
+        paddingLeft: 'max(0.75rem, env(safe-area-inset-left, 0px))',
+        paddingRight: 'max(0.75rem, env(safe-area-inset-right, 0px))',
+      }}
+      className="pointer-events-auto fixed inset-0 z-30 flex h-[100dvh] items-center justify-center bg-[#060504]/80 p-3 sm:p-6 [@media(max-height:520px)]:p-2"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) {
+          onClose();
+        }
+      }}
+    >
+      {/* Aged Hardcover Leather Dossier & Open Two-Page Spread (Physical Left = Polaroids, Physical Right = Details) */}
+      <div
+        dir="ltr"
+        className={`relative flex max-h-[88dvh] w-full max-w-[92vw] flex-col rounded-[6px] border border-[#3E2F23] bg-[#211812] p-2.5 shadow-[0_28px_70px_rgba(0,0,0,0.88)] sm:max-w-5xl sm:p-4 [@media(max-height:520px)]:max-h-[90dvh] [@media(max-height:520px)]:p-1.5 ${
+          isFa ? 'font-persian' : 'font-ui-en'
+        }`}
+      >
+        {/* Brass Corner Clasps */}
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute top-1.5 left-1.5 h-3.5 w-3.5 border-t-2 border-l-2 border-[#9B7B47]/65"
+        />
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute top-1.5 right-1.5 h-3.5 w-3.5 border-t-2 border-r-2 border-[#9B7B47]/65"
+        />
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute bottom-1.5 left-1.5 h-3.5 w-3.5 border-b-2 border-l-2 border-[#9B7B47]/65"
+        />
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute bottom-1.5 right-1.5 h-3.5 w-3.5 border-b-2 border-r-2 border-[#9B7B47]/65"
+        />
+
+        <div className="relative grid min-h-[470px] max-h-[82dvh] flex-1 grid-cols-1 overflow-hidden rounded-[3px] border border-[#5B4532] shadow-inner md:grid-cols-2 [@media(max-height:520px)]:min-h-0 [@media(max-height:520px)]:max-h-[85dvh] [@media(max-height:520px)]:grid-cols-2">
+          {/* Center Spine Shadow & Stitched Binding */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-y-0 left-1/2 z-20 hidden w-9 -translate-x-1/2 md:block [@media(max-height:520px)]:block"
+            style={{
+              background:
+                'linear-gradient(90deg, rgba(46,30,16,0) 0%, rgba(30,19,9,0.34) 48%, rgba(18,11,5,0.48) 50%, rgba(30,19,9,0.28) 53%, rgba(46,30,16,0) 100%)',
+            }}
+          >
+            <div className="mx-auto flex h-full w-px flex-col justify-evenly opacity-45">
+              {Array.from({ length: 9 }).map((_, idx) => (
+                <span key={idx} className="block h-3 w-full bg-[#24160B]" />
+              ))}
+            </div>
+          </div>
+
+          {/* ================= LEFT PAGE: TILTED POLAROID SKETCHES ================= */}
+          <section
+            dir={isFa ? 'rtl' : 'ltr'}
+            aria-label={isFa ? 'اشیا و مدارک جمع‌آوری‌شده' : 'Collected Evidence & Items'}
+            className="relative flex min-h-0 flex-col overflow-hidden border-b border-[#8C7354]/45 p-5 sm:p-6 md:border-r md:border-b-0 [@media(max-height:520px)]:border-r [@media(max-height:520px)]:border-b-0 [@media(max-height:520px)]:p-3"
+            style={{
+              background:
+                'radial-gradient(circle at 18% 22%, rgba(128,89,48,0.16) 0%, transparent 42%), radial-gradient(circle at 82% 84%, rgba(92,62,34,0.14) 0%, transparent 38%), linear-gradient(135deg, #EADCC2 0%, #DFCEAE 52%, #D3BE99 100%)',
+              boxShadow: 'inset -18px 0 32px rgba(42,27,14,0.16), inset 0 0 38px rgba(62,43,23,0.18)',
+            }}
+          >
+            {/* Subtle Ink Smudge & Coffee Ring */}
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute -bottom-5 left-6 h-24 w-24 rounded-full border-2 border-[#7E5933]/15 opacity-60"
+            />
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute top-10 left-8 h-12 w-16 rotate-12 rounded-full bg-[#231912]/[0.06] blur-[4px]"
+            />
+
+            {/* Left Page Header */}
+            <div className="relative z-10 flex shrink-0 items-baseline justify-between border-b border-[#5A432E]/25 pb-2.5 [@media(max-height:520px)]:pb-1.5">
+              <h2 className="text-base font-bold tracking-tight text-[#251B13] [@media(max-height:520px)]:text-sm">
+                {isFa ? 'مدارک و اشیای همراه‌' : 'Field Dossier & Items'}
+              </h2>
+              <span className="font-mono-num text-xs text-[#594432]">
+                {isFa ? `${collectedItems.length} مورد` : `${collectedItems.length} items`}
+              </span>
+            </div>
+
+            {/* Polaroid Grid */}
+            <div className="relative z-10 mt-4 min-h-0 flex-1 overflow-y-auto px-1 py-2 [@media(max-height:520px)]:mt-2 [@media(max-height:520px)]:py-1">
+              {collectedItems.length === 0 ? (
+                <div className="flex h-full min-h-[220px] items-center justify-center text-center text-sm text-[#5B4736] [@media(max-height:520px)]:min-h-[120px]">
+                  {isFa
+                    ? 'هیچ شیئی در پرونده نیست.'
+                    : 'No items currently carried in your dossier.'}
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 [@media(max-height:520px)]:grid-cols-3 [@media(max-height:520px)]:gap-2.5">
+                  {collectedItems.map((item, idx) => {
+                    const isSelected = selectedItem?.id === item.id;
+                    const tilt = CARD_TILTS[idx % CARD_TILTS.length];
+                    const showPaperclip = idx % 2 === 0;
+                    const isLedger = item.id === 'archive_ledger';
+                    const ledgerCount = isLedger ? `${11 + hud.studyScrapsCollected}/14` : null;
+
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => setSelectedId(item.id)}
+                        style={{
+                          transform: `rotate(${isSelected ? tilt * 0.35 : tilt}deg) translateY(${
+                            isSelected ? '-3px' : '0px'
+                          })`,
+                        }}
+                        className={`group relative flex cursor-pointer flex-col bg-[#F5EDD9] p-2 pb-2.5 text-center transition-transform duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#5B2117] [@media(max-height:520px)]:p-1.5 [@media(max-height:520px)]:pb-1.5 ${
+                          isSelected
+                            ? 'z-10 border border-[#5E2318] shadow-[0_10px_22px_rgba(34,18,8,0.36)] ring-2 ring-[#6D281C]/70'
+                            : 'border border-[#B39E7D]/80 shadow-[0_4px_10px_rgba(32,19,9,0.22)] hover:border-[#6A5037]'
+                        }`}
+                      >
+                        {/* Masking Tape Strip */}
+                        <span
+                          aria-hidden="true"
+                          className="pointer-events-none absolute -top-2 left-1/2 h-3.5 w-10 -translate-x-1/2 -rotate-3 border border-[#C8B282]/50 bg-[#E6D2A2]/75 shadow-[0_1px_2px_rgba(0,0,0,0.12)]"
+                        />
+
+                        {/* Metallic Paperclip on alternating cards */}
+                        {showPaperclip && (
+                          <svg
+                            viewBox="0 0 24 44"
+                            aria-hidden="true"
+                            className="pointer-events-none absolute -top-3.5 right-2 h-7 w-4 text-[#696D73] drop-shadow-[0_1px_1px_rgba(0,0,0,0.3)]"
+                          >
+                            <path
+                              d="M15 34 V11 C15 6 7 6 7 11 V32 C7 38 17 38 17 32 V14"
+                              fill="none"
+                              stroke="currentColor"
+                              strokeWidth="2.1"
+                              strokeLinecap="round"
+                            />
+                          </svg>
+                        )}
+
+                        {/* Polaroid Ink Sketch Window */}
+                        <div className="relative flex aspect-square w-full items-center justify-center overflow-hidden border border-[#C5B293] bg-[#E8DAC0] p-2 [@media(max-height:520px)]:p-1">
+                          <div
+                            aria-hidden="true"
+                            className="pointer-events-none absolute inset-0"
+                            style={{
+                              boxShadow: 'inset 0 0 16px rgba(42,28,14,0.2)',
+                            }}
+                          />
+                          {renderInkSketch(item.id)}
+                        </div>
+
+                        {/* Handwritten-style Label */}
+                        <span className="mt-2 line-clamp-2 text-[11px] leading-snug font-semibold text-[#231911] [@media(max-height:520px)]:mt-1 [@media(max-height:520px)]:text-[10px]">
+                          {getItemTitle(item)}
+                        </span>
+                        {ledgerCount && (
+                          <span className="font-mono-num mt-0.5 text-[10px] text-[#6D281C]">
+                            {ledgerCount}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </section>
+
+          {/* ================= RIGHT PAGE: ITEM DETAILS & ACTIONS ================= */}
+          <section
+            dir={isFa ? 'rtl' : 'ltr'}
+            aria-label={isFa ? 'جزئیات مدرک انتخاب‌شده' : 'Selected Item Details'}
+            className="relative flex min-h-0 flex-col justify-between overflow-hidden p-5 sm:p-7 [@media(max-height:520px)]:p-3"
+            style={{
+              backgroundColor: '#E5D6BA',
+              backgroundImage:
+                'radial-gradient(circle at 86% 14%, rgba(112,76,40,0.15) 0%, transparent 36%), radial-gradient(circle at 14% 88%, rgba(40,28,18,0.1) 0%, transparent 32%), repeating-linear-gradient(to bottom, transparent 0px, transparent 30px, rgba(94,72,50,0.13) 30px, rgba(94,72,50,0.13) 31px)',
+              boxShadow: 'inset 18px 0 32px rgba(42,27,14,0.15), inset 0 0 38px rgba(62,43,23,0.16)',
+            }}
+          >
+            {/* Subtle Ink Blotch on Right Page */}
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute right-9 bottom-24 h-10 w-14 -rotate-6 rounded-full bg-[#211710]/[0.06] blur-[3px]"
+            />
+
+            {/* Top Bar on Right Page (Case Label + Close Shortcut) */}
+            <div className="relative z-10 flex shrink-0 items-center justify-between border-b border-[#5A432E]/25 pb-2.5 [@media(max-height:520px)]:pb-1.5">
+              <span className="text-xs font-medium text-[#5A4432]">
+                {isFa ? 'یادداشت بررسی صحنه · عمارت' : 'Case Examination Notes'}
+              </span>
+              <div className="flex items-center gap-2.5">
+                <span className="font-mono-num text-[11px] text-[#6A523D] [@media(max-height:520px)]:hidden">
+                  {formatKeyHint('[Tab / Esc]', keybinds, lang)}
+                </span>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  aria-label={isFa ? 'بستن دفترچه' : 'Close notebook'}
+                  className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-sm border border-[#5A432E]/30 bg-[#EFE3CC]/75 text-[#3B2B1E] transition-colors hover:border-[#241A13] hover:bg-[#241A13] hover:text-[#F4ECD9] [@media(max-height:520px)]:h-7 [@media(max-height:520px)]:w-7"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+
+            {/* Selected Item Details — on short landscape (max-height: 520px), switches to a compact 2-column horizontal card (Polaroid sketch on one side, title + description + actions on the other) */}
+            {selectedItem ? (
+              <div className="relative z-10 my-4 flex min-h-0 flex-1 flex-col justify-between gap-5 overflow-hidden [@media(max-height:520px)]:my-2 [@media(max-height:520px)]:gap-2.5">
+                <div className="flex min-h-0 flex-1 flex-col overflow-y-auto [@media(max-height:520px)]:flex-row [@media(max-height:520px)]:items-start [@media(max-height:520px)]:gap-3.5 [@media(max-height:520px)]:overflow-hidden">
+                  {/* Polaroid Specimen Preview + Desktop Title Row */}
+                  <div className="flex flex-col gap-4 sm:flex-row sm:items-start [@media(max-height:520px)]:shrink-0">
+                    <div className="relative w-28 shrink-0 -rotate-2 border border-[#AD9675] bg-[#F5EDD9] p-2 shadow-[0_5px_14px_rgba(32,19,9,0.22)] [@media(max-height:520px)]:w-20 [@media(max-height:520px)]:p-1.5">
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute -top-2 left-1/2 h-3 w-9 -translate-x-1/2 rotate-2 border border-[#C8B282]/50 bg-[#E6D2A2]/75"
+                      />
+                      <div className="aspect-square w-full border border-[#C5B293] bg-[#E8DAC0] p-1.5 [@media(max-height:520px)]:p-1">
+                        {renderInkSketch(selectedItem.id)}
+                      </div>
+                    </div>
+
+                    <div className="flex-1 pt-1 [@media(max-height:520px)]:hidden">
+                      <h3 className="text-xl leading-snug font-bold text-[#1E150F]">
+                        {getItemTitle(selectedItem)}
+                      </h3>
+                      <div className="mt-1.5 h-px w-24 bg-[#6D281C]/45" />
+                      {selectedItem.id === 'archive_ledger' && !hud.jigsawSolved && (
+                        <p className="font-mono-num mt-2 text-xs text-[#6D281C]">
+                          {isFa
+                            ? `صفحات گردآوری‌شده: ${11 + hud.studyScrapsCollected} از ۱۴`
+                            : `Recovered pages: ${11 + hud.studyScrapsCollected} / 14`}
+                        </p>
+                      )}
+                      {selectedItem.id === 'brass_lantern' && (
+                        <p className="mt-2 text-xs text-[#594432]">
+                          {isFa
+                            ? hud.lanternAssembled
+                              ? 'وضعیت: مجهز به عدسی شیشه دودی و روغن چراغ'
+                              : 'وضعیت: شاتر ساده (بدون عدسی دودی)'
+                            : hud.lanternAssembled
+                              ? 'Status: Fitted with smoked glass lens'
+                              : 'Status: Bare shutter (no smoked lens fitted)'}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Right column on short landscape (Title + Scrollable Description), normal stacked description on desktop */}
+                  <div className="min-h-0 flex-1 overflow-y-auto">
+                    <div className="hidden [@media(max-height:520px)]:block">
+                      <h3 className="text-base leading-snug font-bold text-[#1E150F]">
+                        {getItemTitle(selectedItem)}
+                      </h3>
+                      <div className="mt-1 h-px w-20 bg-[#6D281C]/45" />
+                      {selectedItem.id === 'archive_ledger' && !hud.jigsawSolved && (
+                        <p className="font-mono-num mt-1 text-[11px] text-[#6D281C]">
+                          {isFa
+                            ? `صفحات گردآوری‌شده: ${11 + hud.studyScrapsCollected} از ۱۴`
+                            : `Recovered pages: ${11 + hud.studyScrapsCollected} / 14`}
+                        </p>
+                      )}
+                      {selectedItem.id === 'brass_lantern' && (
+                        <p className="mt-1 text-[11px] text-[#594432]">
+                          {isFa
+                            ? hud.lanternAssembled
+                              ? 'وضعیت: مجهز به عدسی شیشه دودی و روغن چراغ'
+                              : 'وضعیت: شاتر ساده (بدون عدسی دودی)'
+                            : hud.lanternAssembled
+                              ? 'Status: Fitted with smoked glass lens'
+                              : 'Status: Bare shutter (no smoked lens fitted)'}
+                        </p>
+                      )}
+                    </div>
+
+                    {/* Investigative Description */}
+                    <p className="mt-5 text-[15px] leading-8 text-[#2B2017] [@media(max-height:520px)]:mt-1.5 [@media(max-height:520px)]:text-xs [@media(max-height:520px)]:leading-relaxed">
+                      {getItemDescription(selectedItem)}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Bottom-Right Ink-Style Action Buttons */}
+                <div
+                  dir={isFa ? 'rtl' : 'ltr'}
+                  className="flex shrink-0 flex-wrap items-center justify-start gap-3 border-t border-[#5A432E]/25 pt-4 [@media(max-height:520px)]:gap-2 [@media(max-height:520px)]:pt-2"
+                >
+                  <button
+                    type="button"
+                    onClick={() => onUseItem(selectedItem.id)}
+                    className="min-h-[42px] cursor-pointer whitespace-nowrap rounded-sm border-2 border-[#231912] bg-[#231912] px-6 py-2 text-sm font-semibold text-[#F4ECD9] shadow-[2px_3px_0_rgba(35,25,18,0.22)] transition-transform duration-150 hover:-translate-y-0.5 hover:bg-[#36271C] active:translate-y-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#231912] [@media(max-height:520px)]:min-h-[32px] [@media(max-height:520px)]:px-4 [@media(max-height:520px)]:py-1 [@media(max-height:520px)]:text-xs"
+                  >
+                    {isFa ? 'استفاده' : 'Use / Inspect'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onDropItem(selectedItem.id)}
+                    className="min-h-[42px] cursor-pointer whitespace-nowrap rounded-sm border-2 border-[#6D281C]/75 bg-[#EFE3CC]/55 px-5 py-2 text-sm font-semibold text-[#5E2016] shadow-[2px_3px_0_rgba(109,40,28,0.14)] transition-transform duration-150 hover:-translate-y-0.5 hover:bg-[#6D281C]/12 active:translate-y-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#6D281C] [@media(max-height:520px)]:min-h-[32px] [@media(max-height:520px)]:px-3.5 [@media(max-height:520px)]:py-1 [@media(max-height:520px)]:text-xs"
+                  >
+                    {isFa ? '[G] رها کردن روی زمین' : '[G] Drop on Ground'}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="relative z-10 flex flex-1 items-center justify-center text-center text-sm text-[#594432]">
+                {formatKeyHint(
+                  isFa
+                    ? 'تمام اشیا روی زمین رها شده‌اند؛ برای برداشتن دوباره به آن‌ها نزدیک شوید و [E] را بزنید.'
+                    : 'All carried items have been dropped; approach any item on the floor and press [E] to retrieve it.',
+                  keybinds,
+                  lang,
+                )}
+              </div>
+            )}
+          </section>
+        </div>
+      </div>
+    </div>
+  );
+};

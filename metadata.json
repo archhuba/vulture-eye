@@ -1,0 +1,6 @@
+{
+  "name": "Cheshm-e Karkas (چشمِ کرکس)",
+  "description": "A 3D first-person psychological horror and escape-room mystery inspired by Edgar Allan Poe's The Tell-Tale Heart.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

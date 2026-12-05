@@ -1,0 +1,618 @@
+import * as THREE from 'three';
+import type { AudioManager } from '../audio';
+import type { PlayerCollisionContext } from './playerController';
+import type { KitchenRoomResult } from '../kitchenBuilder';
+import type { Act1RoomResult, AABB2D } from '../roomBuilder';
+import {
+  disposeLivingRoomCctvVideo,
+  playLivingRoomCctvVideo,
+  setLivingRoomCctvPaused,
+} from '../rooms/livingRoomBuilder';
+import type { GamePhase, Language } from '../types';
+import type { ZoneManager } from '../zoneManager';
+import type { InventorySystem } from './inventorySystem';
+import { playVoiceCue } from './voiceDialogueManager';
+
+export type NonEuclideanStage =
+  | 'idle'
+  | 'portal_open'
+  | 'tease'
+  | 'fading_to_cctv'
+  | 'playing_cctv'
+  | 'shutting_off'
+  | 'completed';
+
+export interface NonEuclideanContext {
+  scene: THREE.Scene;
+  camera: THREE.Camera;
+  room: Act1RoomResult;
+  kitchen: KitchenRoomResult;
+  zoneManager: ZoneManager;
+  audio: AudioManager;
+  inventorySystem: InventorySystem;
+  playerPos: THREE.Vector3;
+  maxAnisotropy: number;
+  getLanguage: () => Language;
+  getAudioOptions: () => { sfxVolume: number; muted: boolean };
+  onPortalOpened: () => void;
+  onBehindDoorLocked: () => void;
+  onSequenceCompleted: () => void;
+}
+
+const _camDir = new THREE.Vector3();
+const _toDoor = new THREE.Vector3();
+
+// Offset aligning Living Room doorway (0, 0.35, -6.0) seamlessly onto Kitchen doorway (4.4, 0.35, -12.58)
+const PORTAL_SHIFT_X = 4.4;
+const PORTAL_SHIFT_Z = -6.58;
+const PORTAL_DOOR_Z = -12.58;
+
+const CRT_TRIGGER_RADIUS_M = 2.5;
+const THEME_FADE_OUT_SEC = 1.0;
+
+/**
+ * Self-contained controller for the post-Kitchen Non-Euclidean Living Room transition,
+ * melancholic theme playback, TV static -> /video/old_man_cctv.mp4 sequence, and door unlock.
+ */
+export class NonEuclideanLivingRoomController {
+  private ctx: NonEuclideanContext;
+  private stage: NonEuclideanStage = 'idle';
+  private cctvElapsed = 0;
+  private kitchenSurgeFinished = false;
+  private kitchenDoorSlammedOnSurge = false;
+  private illusionThemeStarted = false;
+  private behindDoorLocked = false;
+  private cctvStarted = false;
+  private cctvDoorUnlockFired = false;
+  private confusionTimer = -1;
+  private staticFadeOutTimer = -1;
+  private shiftedColliders: AABB2D[] = [];
+
+  // Detached Kitchen Door Group (kept visible while Hallway zone is culled during portal_open)
+  private kitchenDoorGroup: THREE.Object3D | null = null;
+  private kitchenDoorOriginalParent: THREE.Object3D | null = null;
+
+  // Living Room Exit Door handles (allows cleanly keeping door open after CCTV even if Act 1 slammed)
+  private livingDoorGroup: THREE.Object3D | null = null;
+  private livingDoorHingePivot: THREE.Object3D | null = null;
+  private livingDoorProxy: THREE.Object3D | null = null;
+  private livingDoorJambs: THREE.Object3D[] = [];
+  private livingDoorAngle = 0;
+
+  // Track any Living Room lights/targets parented outside livingRoomGroup so portal shift moves them too
+  private shiftedExternalObjects: Array<{ obj: THREE.Object3D; origPos: THREE.Vector3 }> = [];
+
+  constructor(ctx: NonEuclideanContext) {
+    this.ctx = ctx;
+    this.shiftedColliders = this.ctx.room.colliders.map((b) => ({
+      minX: b.minX + PORTAL_SHIFT_X,
+      maxX: b.maxX + PORTAL_SHIFT_X,
+      minZ: b.minZ + PORTAL_SHIFT_Z,
+      maxZ: b.maxZ + PORTAL_SHIFT_Z,
+    }));
+  }
+
+  public getStage(): NonEuclideanStage {
+    return this.stage;
+  }
+
+  public isActive(): boolean {
+    return this.stage !== 'idle' && this.stage !== 'completed';
+  }
+
+  public isPortalOpen(): boolean {
+    return this.stage === 'portal_open';
+  }
+
+  public isInsideNonEuclideanLivingRoom(): boolean {
+    if (this.stage === 'portal_open') {
+      return this.ctx.playerPos.z > PORTAL_DOOR_Z;
+    }
+    return (
+      this.stage === 'tease' ||
+      this.stage === 'fading_to_cctv' ||
+      this.stage === 'playing_cctv' ||
+      this.stage === 'shutting_off'
+    );
+  }
+
+  public isLivingRoomDoorLocked(): boolean {
+    return (
+      this.behindDoorLocked &&
+      this.stage !== 'completed'
+    );
+  }
+
+  public isCompleted(): boolean {
+    return this.stage === 'completed';
+  }
+
+  public restoreCompletedState(): void {
+    this.stage = 'completed';
+    this.kitchenSurgeFinished = true;
+    this.kitchenDoorSlammedOnSurge = true;
+    this.behindDoorLocked = false;
+    this.cctvStarted = true;
+    this.cctvDoorUnlockFired = true;
+    this.ctx.audio.setNonEuclideanLivingRoomActive(false);
+  }
+
+  public canTriggerFromKitchenExit(): boolean {
+    if (this.stage !== 'idle') return false;
+    const sinkState = this.ctx.kitchen.sinkPuzzle.state;
+    return (
+      this.ctx.inventorySystem.hasStairwellKey() &&
+      sinkState.stairwellKeyTaken &&
+      (this.kitchenSurgeFinished ||
+        this.kitchenDoorSlammedOnSurge ||
+        !sinkState.climaxSurgeActive ||
+        !this.ctx.room.isKitchenDoorOpen())
+    );
+  }
+
+  public getGroundHeightAt(z: number): number {
+    if (this.stage === 'portal_open') {
+      if (z <= PORTAL_DOOR_Z) {
+        return this.ctx.room.groundHeightAt(-6.0);
+      }
+      return this.ctx.room.groundHeightAt(z - PORTAL_SHIFT_Z);
+    }
+    return this.ctx.room.groundHeightAt(z);
+  }
+
+  public adjustCollisionContext(ctx: PlayerCollisionContext): PlayerCollisionContext {
+    if (this.stage !== 'portal_open') return ctx;
+    return {
+      ...ctx,
+      roomColliders: this.shiftedColliders,
+      exitDoorOpen: true,
+      kitchenDoorOpen: true,
+    };
+  }
+
+  /**
+   * Monitors the Kitchen cabinet surge so the Kitchen exit door closes at the surge climax
+   * (or if the player approaches the doorway), ensuring opening the door reveals the Living Room sightline.
+   */
+  public monitorKitchenExit(phase: GamePhase, inKitchen: boolean): void {
+    if (this.stage !== 'idle' || phase !== 'playing') return;
+
+    const sinkState = this.ctx.kitchen.sinkPuzzle.state;
+    if (!sinkState.stairwellKeyTaken) return;
+
+    if (!sinkState.climaxSurgeActive) {
+      this.kitchenSurgeFinished = true;
+    }
+
+    if (
+      inKitchen &&
+      !this.kitchenDoorSlammedOnSurge &&
+      this.ctx.room.isKitchenDoorOpen() &&
+      (!sinkState.climaxSurgeActive ||
+        sinkState.climaxSurgeElapsed >= 2.3 ||
+        this.ctx.playerPos.z >= -12.95)
+    ) {
+      this.kitchenDoorSlammedOnSurge = true;
+      this.ctx.room.toggleKitchenDoor();
+      this.ctx.audio.playDoorSlamLock(4.4, 1.55, -12.58);
+    }
+  }
+
+  /**
+   * Opens the Kitchen exit door seamlessly onto the Living Room (aligned doorway-to-doorway),
+   * letting the player look straight in and walk through on their own feet with zero teleport.
+   */
+  public openSeamlessPortalFromKitchen(): void {
+    if (this.stage !== 'idle') return;
+
+    this.stage = 'portal_open';
+    this.cctvElapsed = 0;
+    this.kitchenSurgeFinished = true;
+    this.illusionThemeStarted = false;
+    this.behindDoorLocked = false;
+    this.cctvStarted = false;
+    this.cctvDoorUnlockFired = false;
+    this.confusionTimer = -1;
+    this.staticFadeOutTimer = -1;
+
+    const { room, zoneManager, audio, scene } = this.ctx;
+
+    this.resolveDoorHandles();
+
+    // 1. Suppress normal Act 1 / Hallway / Study ambient tracks
+    audio.setNonEuclideanLivingRoomActive(true);
+
+    // 2. Detach ONLY the Kitchen Door child object (never hallwayGroup itself!) onto scene
+    //    so the swinging door stays visible while the rest of the Hallway zone is culled
+    if (
+      this.kitchenDoorGroup &&
+      this.kitchenDoorGroup !== room.hallwayGroup &&
+      !this.kitchenDoorOriginalParent
+    ) {
+      this.kitchenDoorOriginalParent = this.kitchenDoorGroup.parent;
+      scene.attach(this.kitchenDoorGroup);
+    }
+
+    // 3. Disable Hallway (removes hallSouthLeg2 wall & dark corridor blocking sightline),
+    //    keep Kitchen active behind player, and enable Living Room shifted onto the doorway
+    zoneManager.setZoneActive('hallway', false);
+    room.setHallwayVisible(false);
+    if (this.kitchenDoorGroup && this.kitchenDoorGroup !== room.hallwayGroup) {
+      this.kitchenDoorGroup.visible = true;
+    }
+
+    room.roomGroup.visible = true;
+    room.resetForNonEuclideanReturn();
+    zoneManager.setZoneActive('living_room', true);
+    room.setLivingRoomVisible(true);
+    room.livingRoomGroup.visible = true;
+    room.livingRoomGroup.position.set(PORTAL_SHIFT_X, 0, PORTAL_SHIFT_Z);
+    room.livingRoomGroup.updateMatrixWorld(true);
+    room.dustMaterial.uniforms.uMoonCenter.value.set(
+      -2.8 + PORTAL_SHIFT_X,
+      1.4,
+      0.95 + PORTAL_SHIFT_Z,
+    );
+
+    // 4. Swing Kitchen Door wide open so player looks straight into the moonlit Living Room
+    if (!room.isKitchenDoorOpen()) {
+      room.toggleKitchenDoor();
+    }
+    audio.playDoorAjarCreak();
+
+    // 5. Temporarily hide unshifted Living Room exit door/jambs while Living Room is portal-shifted
+    this.setUnshiftedDoorVisible(false);
+
+    // 6. Keep existing Living Room lighting/moonlight unchanged and active at the shifted coordinates
+    room.setMenuPreviewTVGlow(false);
+    room.setRoomBlackout(false);
+    room.setCurtainsClosed(false);
+    room.setMirrorSpotIntensity(0);
+    room.setMirrorVultureOpacity(0);
+    this.shiftExternalLivingLights(true);
+
+    // 7. Keep TV showing static shader + tv_static.mp3 initially until Narrator's confusion dialogue finishes
+    room.triggerTVOn();
+    const tv = room.tvPosition;
+    void audio.startTvStaticLoop(tv.x + PORTAL_SHIFT_X, tv.y, tv.z + PORTAL_SHIFT_Z);
+
+    this.ctx.onPortalOpened();
+  }
+
+  public showLockedDoorFeedback(): void {
+    const lang = this.ctx.getLanguage();
+    this.ctx.audio.playDialClick();
+    this.ctx.audio.showSubtitle(
+      lang === 'fa' ? 'درِ خروجی' : 'Living Room Door',
+      lang === 'fa'
+        ? 'درِ پشت سرم محکم قفل شده است.'
+        : 'The door behind me is locked tight.',
+      3800,
+      false,
+    );
+  }
+
+  public showOpenDoorFeedback(): void {
+    const lang = this.ctx.getLanguage();
+    this.ctx.audio.playInspectChime();
+    this.ctx.audio.showSubtitle(
+      lang === 'fa' ? 'درِ راهرو' : 'Hallway Door',
+      lang === 'fa'
+        ? 'درِ راهرو به سمت سرسرا و راه‌پله باز است.'
+        : 'The door stands open toward the main hallway and stairwell.',
+      3600,
+      false,
+    );
+  }
+
+  public update(dt: number, elapsed: number, phase: GamePhase): void {
+    // Keep Living Room exit door swung open smoothly even after completion
+    if (this.stage === 'completed') {
+      setLivingRoomCctvPaused(this.ctx.room.livingRoomGroup, phase !== 'playing');
+      return;
+    }
+
+    if (this.stage === 'idle') return;
+
+    // Pause/resume HTML5 <video> cleanly if game is paused or in inspection modal
+    if (phase !== 'playing') {
+      setLivingRoomCctvPaused(this.ctx.room.livingRoomGroup, true);
+      return;
+    }
+
+    if (this.cctvStarted) {
+      setLivingRoomCctvPaused(this.ctx.room.livingRoomGroup, false);
+    }
+
+    if (this.staticFadeOutTimer >= 0) {
+      this.staticFadeOutTimer -= dt;
+      if (this.staticFadeOutTimer <= 0) {
+        this.staticFadeOutTimer = -1;
+        this.ctx.audio.stopTvStaticLoop();
+      }
+    }
+
+    if (!this.behindDoorLocked) {
+      this.checkBehindDoorTurnLock();
+    }
+
+    if (this.stage === 'portal_open' || this.stage === 'tease') {
+      const { playerPos, room } = this.ctx;
+      const insideLiving = this.behindDoorLocked || playerPos.z > PORTAL_DOOR_Z;
+
+      // Start looping /audio/living_illusion_theme.mp3 + Narrator confusion dialogue upon stepping inside
+      if (insideLiving && !this.illusionThemeStarted) {
+        this.illusionThemeStarted = true;
+        this.confusionTimer = 0;
+        this.ctx.audio.setAmbientZone('living_room', 0.4);
+        void this.ctx.audio.startLivingIllusionTheme(1.1);
+        void playVoiceCue('narrator_act1_kitchen_loop', { postDelayMs: 350 }).then(() => {
+          if (!this.cctvStarted && (this.stage === 'portal_open' || this.stage === 'tease')) {
+            this.triggerCctvVideoPlayback();
+          }
+        });
+      }
+
+      if (this.confusionTimer >= 0) {
+        this.confusionTimer += dt;
+      }
+
+      const tv = room.tvPosition;
+      const tvWorldX = tv.x + room.livingRoomGroup.position.x;
+      const tvWorldZ = tv.z + room.livingRoomGroup.position.z;
+      const horizDist = Math.hypot(playerPos.x - tvWorldX, playerPos.z - tvWorldZ);
+
+      // Switch TV from static to /video/old_man_cctv.mp4 as soon as Narrator confusion dialogue finishes (or player walks close to TV)
+      if (
+        !this.cctvStarted &&
+        this.confusionTimer >= 0.4 &&
+        horizDist <= CRT_TRIGGER_RADIUS_M
+      ) {
+        this.triggerCctvVideoPlayback();
+      }
+      return;
+    }
+
+    if (this.stage === 'playing_cctv') {
+      this.cctvElapsed += dt;
+
+      if (!this.behindDoorLocked && this.cctvElapsed >= 7.5) {
+        this.checkBehindDoorTurnLock(0.25);
+      }
+
+      if (this.behindDoorLocked && !this.cctvDoorUnlockFired && this.cctvElapsed >= 8.5) {
+        this.cctvDoorUnlockFired = true;
+        this.unlockHallwayDoorKeepingCctv();
+      }
+      return;
+    }
+  }
+
+  private checkBehindDoorTurnLock(minDotThreshold = -0.5): void {
+    if (this.behindDoorLocked) return;
+    const { playerPos, camera } = this.ctx;
+    if (playerPos.z < -12.02) return;
+
+    camera.getWorldDirection(_camDir);
+    _camDir.y = 0;
+    if (_camDir.lengthSq() > 1e-6) {
+      _camDir.normalize();
+      _toDoor.set(PORTAL_SHIFT_X - playerPos.x, 0, PORTAL_DOOR_Z - playerPos.z);
+      if (_toDoor.lengthSq() > 1e-6) {
+        _toDoor.normalize();
+        const dot = _camDir.dot(_toDoor);
+        if (dot < minDotThreshold) {
+          this.silentlyLockBehindDoor();
+        }
+      }
+    }
+  }
+
+  private triggerCctvVideoPlayback(): void {
+    if (this.cctvStarted) return;
+    this.cctvStarted = true;
+    this.stage = 'playing_cctv';
+    this.cctvElapsed = 0;
+
+    const { room, audio } = this.ctx;
+    const tv = room.tvPosition;
+    const tvX = tv.x + room.livingRoomGroup.position.x;
+    const tvZ = tv.z + room.livingRoomGroup.position.z;
+
+    audio.playCrtStaticGlitch(tvX, tv.y, tvZ);
+    void audio.fadeOutLivingIllusionTheme(THEME_FADE_OUT_SEC);
+    // Short 0.45s static-glitch crossfade out before stopping the static loop and bringing in CCTV hum
+    this.staticFadeOutTimer = 0.45;
+    audio.startCrtCctvHum(tvX, tv.y, tvZ);
+
+    void playLivingRoomCctvVideo(room.livingRoomGroup, this.ctx.getAudioOptions());
+  }
+
+  private unlockHallwayDoorKeepingCctv(): void {
+    if (this.stage === 'completed') return;
+    this.stage = 'completed';
+
+    this.resolveDoorHandles();
+    this.setUnshiftedDoorVisible(true);
+    this.ctx.room.setDoorWideOpen(true);
+
+    this.ctx.audio.playDoorAjarCreak();
+    this.ctx.onSequenceCompleted();
+
+    const lang = this.ctx.getLanguage();
+    const msg =
+      lang === 'fa'
+        ? 'درِ راهرو به سمت سرسرا باز شد.'
+        : 'The hallway door swung open toward the stairwell.';
+    this.ctx.audio.showSubtitle(lang === 'fa' ? 'راوی' : 'Narrator', msg, 5600, false);
+  }
+
+  /**
+   * Silently snaps Living Room + player back to native (0,0,0) coordinates while the doorway
+   * is >120° behind the player's back (zero visual change on screen), disables Kitchen,
+   * and closes & locks the door behind them.
+   */
+  private silentlyLockBehindDoor(): void {
+    if (this.behindDoorLocked) return;
+    this.behindDoorLocked = true;
+    if (this.stage === 'portal_open') {
+      this.stage = 'tease';
+    }
+
+    const { room, zoneManager, playerPos } = this.ctx;
+
+    // Close & return detached Kitchen Door back to Hallway group, then disable Kitchen
+    if (room.isKitchenDoorOpen()) {
+      room.toggleKitchenDoor();
+    }
+    if (this.kitchenDoorGroup && this.kitchenDoorOriginalParent) {
+      this.kitchenDoorOriginalParent.attach(this.kitchenDoorGroup);
+      this.kitchenDoorOriginalParent = null;
+    }
+    zoneManager.setZoneActive('kitchen', false);
+
+    // Restore any external lights/targets and shift Living Room + player back seamlessly
+    this.shiftExternalLivingLights(false);
+    room.livingRoomGroup.position.set(0, 0, 0);
+    room.livingRoomGroup.updateMatrixWorld(true);
+    room.dustMaterial.uniforms.uMoonCenter.value.set(-2.8, 1.4, 0.95);
+    playerPos.x -= PORTAL_SHIFT_X;
+    playerPos.z -= PORTAL_SHIFT_Z;
+
+    // Re-anchor spatial TV audio to native living room coordinates
+    const tv = room.tvPosition;
+    if (!this.cctvStarted || this.staticFadeOutTimer >= 0) {
+      this.ctx.audio.stopTvStaticLoop();
+      void this.ctx.audio.startTvStaticLoop(tv.x, tv.y, tv.z);
+    }
+    if (this.cctvStarted) {
+      this.ctx.audio.startCrtCctvHum(tv.x, tv.y, tv.z);
+    }
+
+    // Restore Living Room North Door closed & locked behind player
+    this.livingDoorAngle = 0;
+    this.setUnshiftedDoorVisible(true);
+    if (this.livingDoorHingePivot) {
+      this.livingDoorHingePivot.rotation.y = 0;
+    }
+
+    if (!this.illusionThemeStarted) {
+      this.illusionThemeStarted = true;
+      this.confusionTimer = 0;
+      this.ctx.audio.setAmbientZone('living_room', 0.4);
+      void this.ctx.audio.startLivingIllusionTheme(1.1);
+    }
+
+    this.ctx.onBehindDoorLocked();
+  }
+
+  private resolveDoorHandles(): void {
+    if (!this.kitchenDoorGroup) {
+      const hallwayGroup = this.ctx.room.hallwayGroup;
+      hallwayGroup.traverse((obj) => {
+        if (obj.userData?.propId === 'hall_kitchen_door') {
+          let node: THREE.Object3D = obj;
+          while (node.parent && node.parent !== hallwayGroup) {
+            node = node.parent;
+          }
+          if (node !== hallwayGroup) {
+            this.kitchenDoorGroup = node;
+          }
+        }
+      });
+    }
+
+    if (!this.livingDoorGroup) {
+      this.ctx.room.roomGroup.traverse((obj) => {
+        if (obj.userData?.propId === 'hallway_door') {
+          this.livingDoorProxy = obj;
+          this.livingDoorHingePivot = obj.parent;
+          this.livingDoorGroup = obj.parent?.parent ?? null;
+        }
+      });
+
+      this.livingDoorJambs = [];
+      for (const child of this.ctx.room.roomGroup.children) {
+        if (
+          child instanceof THREE.Mesh &&
+          Math.abs(child.position.z - -6.03) < 0.12 &&
+          Math.abs(Math.abs(child.position.x) - 0.58) < 0.12
+        ) {
+          this.livingDoorJambs.push(child);
+        }
+      }
+    }
+  }
+
+  private setUnshiftedDoorVisible(visible: boolean): void {
+    if (this.livingDoorGroup) {
+      this.livingDoorGroup.visible = visible;
+    }
+    for (const jamb of this.livingDoorJambs) {
+      jamb.visible = visible;
+    }
+    if (this.livingDoorProxy) {
+      if (visible) {
+        this.livingDoorProxy.layers.enable(1);
+      } else {
+        this.livingDoorProxy.layers.disableAll();
+      }
+    }
+  }
+
+  private isDescendantOf(obj: THREE.Object3D, ancestor: THREE.Object3D): boolean {
+    let cur: THREE.Object3D | null = obj;
+    while (cur) {
+      if (cur === ancestor) return true;
+      cur = cur.parent;
+    }
+    return false;
+  }
+
+  private shiftExternalLivingLights(applyShift: boolean): void {
+    const lrGroup = this.ctx.room.livingRoomGroup;
+    if (!applyShift) {
+      for (const entry of this.shiftedExternalObjects) {
+        entry.obj.position.copy(entry.origPos);
+        entry.obj.updateMatrixWorld();
+      }
+      this.shiftedExternalObjects.length = 0;
+      return;
+    }
+
+    this.shiftExternalLivingLights(false);
+    const seen = new Set<THREE.Object3D>();
+    for (const light of this.ctx.room.livingRoomLights) {
+      light.visible = true;
+      if (!this.isDescendantOf(light, lrGroup) && !seen.has(light)) {
+        seen.add(light);
+        this.shiftedExternalObjects.push({ obj: light, origPos: light.position.clone() });
+        light.position.x += PORTAL_SHIFT_X;
+        light.position.z += PORTAL_SHIFT_Z;
+        light.updateMatrixWorld();
+      }
+      const target = (light as { target?: THREE.Object3D }).target;
+      if (target && !this.isDescendantOf(target, lrGroup) && !seen.has(target)) {
+        seen.add(target);
+        this.shiftedExternalObjects.push({ obj: target, origPos: target.position.clone() });
+        target.position.x += PORTAL_SHIFT_X;
+        target.position.z += PORTAL_SHIFT_Z;
+        target.updateMatrixWorld();
+      }
+    }
+  }
+
+  public dispose(): void {
+    this.ctx.audio.stopCrtCctvHum();
+    this.ctx.audio.stopTvStaticLoop();
+    disposeLivingRoomCctvVideo(this.ctx.room.livingRoomGroup);
+    if (this.kitchenDoorGroup && this.kitchenDoorOriginalParent) {
+      this.kitchenDoorOriginalParent.attach(this.kitchenDoorGroup);
+      this.kitchenDoorOriginalParent = null;
+    }
+    this.shiftExternalLivingLights(false);
+    this.ctx.room.livingRoomGroup.position.set(0, 0, 0);
+    this.ctx.room.dustMaterial.uniforms.uMoonCenter.value.set(-2.8, 1.4, 0.95);
+    this.setUnshiftedDoorVisible(true);
+  }
+}

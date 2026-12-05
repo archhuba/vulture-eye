@@ -1,0 +1,587 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { GameHUD } from './components/GameHUD';
+import { LoadingScreen } from './components/LoadingScreen';
+import { MainMenu } from './components/MainMenu';
+import {
+  OrientationBlockerOverlay,
+  isMobilePortraitBlocked,
+  requestMobileFullscreen,
+  tryLockLandscapeOrientation,
+} from './components/OrientationBlockerOverlay';
+import {
+  DEFAULT_SETTINGS_STATE,
+  type SettingsState,
+} from './components/SettingsMenu';
+import { CheshmEngine, type MenuCameraView } from './game/CheshmEngine';
+import type { CheckpointSaveData } from './game/core/saveManager';
+import { COPY } from './game/localization';
+import type {
+  GameSettings,
+  GraphicsQuality,
+  HudSnapshot,
+  Inspect3DItemId,
+  Language,
+  LanternMode,
+  ShadowQuality,
+} from './game/types';
+
+const SETTINGS_STORAGE_KEY = 'cheshm_settings_v1';
+
+const DEFAULT_SETTINGS: GameSettings = {
+  language: DEFAULT_SETTINGS_STATE.language,
+  graphicsQuality: DEFAULT_SETTINGS_STATE.graphicsQuality,
+  shadows: DEFAULT_SETTINGS_STATE.shadows,
+  subtitlesEnabled: false,
+  sdhSubtitles: DEFAULT_SETTINGS_STATE.sdhSubtitles,
+  englishSubtitles: DEFAULT_SETTINGS_STATE.englishSubtitles,
+  brightnessCalibration: DEFAULT_SETTINGS_STATE.brightness,
+  mouseSensitivity: DEFAULT_SETTINGS_STATE.cameraSensitivity,
+  headBobEnabled: DEFAULT_SETTINGS_STATE.headBobbing,
+  reduceShake: DEFAULT_SETTINGS_STATE.reduceAnxietyShake,
+  masterVolume: DEFAULT_SETTINGS_STATE.masterVolume / 100,
+  ambienceVolume: DEFAULT_SETTINGS_STATE.musicVolume / 100,
+  sfxVolume: DEFAULT_SETTINGS_STATE.sfxVolume / 100,
+  muted: DEFAULT_SETTINGS_STATE.muteAll,
+};
+
+function clampNumber(value: unknown, min: number, max: number, fallback: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
+  return Math.min(max, Math.max(min, value));
+}
+
+function loadPersistedSettings(): GameSettings {
+  try {
+    const raw = window.localStorage.getItem(SETTINGS_STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_SETTINGS };
+    const parsed = JSON.parse(raw) as Partial<GameSettings> | null;
+    if (!parsed || typeof parsed !== 'object') return { ...DEFAULT_SETTINGS };
+    const language: Language = parsed.language === 'en' ? 'en' : 'fa';
+    const graphicsQuality: GraphicsQuality =
+      parsed.graphicsQuality === 'low' ||
+      parsed.graphicsQuality === 'medium' ||
+      parsed.graphicsQuality === 'high'
+        ? parsed.graphicsQuality
+        : DEFAULT_SETTINGS.graphicsQuality;
+    const shadows: ShadowQuality =
+      parsed.shadows === 'off' || parsed.shadows === 'soft'
+        ? parsed.shadows
+        : DEFAULT_SETTINGS.shadows;
+    return {
+      language,
+      graphicsQuality,
+      shadows,
+      subtitlesEnabled: parsed.subtitlesEnabled === true,
+      sdhSubtitles: parsed.sdhSubtitles === true,
+      englishSubtitles: parsed.englishSubtitles === true,
+      brightnessCalibration: clampNumber(
+        parsed.brightnessCalibration,
+        0.45,
+        2.0,
+        DEFAULT_SETTINGS.brightnessCalibration,
+      ),
+      mouseSensitivity: clampNumber(
+        parsed.mouseSensitivity,
+        0.2,
+        2.5,
+        DEFAULT_SETTINGS.mouseSensitivity,
+      ),
+      headBobEnabled:
+        typeof parsed.headBobEnabled === 'boolean'
+          ? parsed.headBobEnabled
+          : DEFAULT_SETTINGS.headBobEnabled,
+      reduceShake:
+        typeof parsed.reduceShake === 'boolean'
+          ? parsed.reduceShake
+          : DEFAULT_SETTINGS.reduceShake,
+      masterVolume: clampNumber(
+        parsed.masterVolume,
+        0,
+        1,
+        DEFAULT_SETTINGS.masterVolume,
+      ),
+      ambienceVolume: clampNumber(
+        parsed.ambienceVolume,
+        0,
+        1,
+        DEFAULT_SETTINGS.ambienceVolume,
+      ),
+      sfxVolume: clampNumber(parsed.sfxVolume, 0, 1, DEFAULT_SETTINGS.sfxVolume),
+      muted: typeof parsed.muted === 'boolean' ? parsed.muted : DEFAULT_SETTINGS.muted,
+    };
+  } catch {
+    return { ...DEFAULT_SETTINGS };
+  }
+}
+
+function savePersistedSettings(next: GameSettings): void {
+  try {
+    window.localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore storage quota or private browsing errors
+  }
+}
+
+const INITIAL_HUD: HudSnapshot = {
+  phase: 'menu',
+  lanternMode: 2,
+  stressLevel: 8,
+  pointerLocked: false,
+  audioUnlocked: false,
+  showAudioGate: false,
+  doorSecretDiscovered: false,
+  doorUnlocked: false,
+  doorWideOpen: false,
+  inHallway: false,
+  inStudy: false,
+  inKitchen: false,
+  doctorNameDiscovered: false,
+  studyBulb2Exploded: false,
+  archiveLedgerCollected: false,
+  studyScrapsCollected: 0,
+  jigsawSolved: false,
+  jigsawSnappedCount: 0,
+  jigsawAvailableCount: 11,
+  jigsawSelectedPiece: null,
+  hollowBookCollected: false,
+  isCrouching: false,
+  boxUnlocked: false,
+  lanternAssembled: false,
+  hoveredProp: null,
+  subtitle: null,
+  isTouchDevice: false,
+  webglError: null,
+  inventory: [],
+  inventoryOpen: false,
+  activeInspection: null,
+  endingFade: 0,
+  endingChoiceVisible: false,
+  endingVariant: null,
+};
+
+export default function App() {
+  const mountRef = useRef<HTMLDivElement | null>(null);
+  const engineRef = useRef<CheshmEngine | null>(null);
+
+  const [settings, setSettings] = useState<GameSettings>(() => loadPersistedSettings());
+  const settingsRef = useRef<GameSettings>(settings);
+  const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
+  const [bootProgress, setBootProgress] = useState<number>(8);
+  const [bootStatus, setBootStatus] = useState<string>(
+    () => COPY[settings.language].loading.preparing,
+  );
+  const [bootReady, setBootReady] = useState<boolean>(false);
+  const [hasEnteredHouse, setHasEnteredHouse] = useState<boolean>(false);
+  const [engineGeneration, setEngineGeneration] = useState<number>(0);
+  const autoStartLoopRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    document.documentElement.lang = settingsRef.current.language;
+    document.documentElement.dir = settingsRef.current.language === 'fa' ? 'rtl' : 'ltr';
+
+    let cancelled = false;
+    let engine: CheshmEngine | null = null;
+    const timers: number[] = [];
+    let raf1 = 0;
+    let raf2 = 0;
+
+    if (engineGeneration > 0) {
+      const shouldAutoStartLoop = autoStartLoopRef.current;
+      autoStartLoopRef.current = false;
+      raf1 = window.requestAnimationFrame(() => {
+        if (cancelled || !mountRef.current) return;
+        engine = new CheshmEngine(
+          mountRef.current,
+          settingsRef.current,
+          (snapshot) => {
+            setHud(snapshot);
+          },
+        );
+        engineRef.current = engine;
+        engine.setOrientationBlocked(isMobilePortraitBlocked());
+        if (shouldAutoStartLoop) {
+          void (async () => {
+            await engine?.unlockAudio();
+            if (!cancelled) {
+              await engine?.startFromAct1Loop();
+            }
+          })();
+        } else {
+          void engine.unlockAudio();
+        }
+      });
+
+      return () => {
+        cancelled = true;
+        window.cancelAnimationFrame(raf1);
+        engine?.dispose();
+        engineRef.current = null;
+      };
+    }
+
+    // Yield initial paint so LoadingScreen appears immediately at 0..25% before WebGL init
+    raf1 = window.requestAnimationFrame(() => {
+      if (cancelled) return;
+      const loadingCopy = COPY[settingsRef.current.language].loading;
+      setBootProgress(28);
+      setBootStatus(loadingCopy.building);
+
+      const tBuild = window.setTimeout(() => {
+        if (cancelled || !mountRef.current) return;
+        engine = new CheshmEngine(mountRef.current, settingsRef.current, (snapshot) => {
+          setHud(snapshot);
+        });
+        engineRef.current = engine;
+        engine.setOrientationBlocked(isMobilePortraitBlocked());
+
+        setBootProgress(72);
+        setBootStatus(COPY[settingsRef.current.language].loading.shaders);
+
+        // Allow WebGL pipeline and shaders to render initial frames cleanly
+        raf2 = window.requestAnimationFrame(() => {
+          if (cancelled) return;
+          const tAudio = window.setTimeout(() => {
+            if (cancelled) return;
+            setBootProgress(92);
+            setBootStatus(COPY[settingsRef.current.language].loading.audio);
+
+            const tDone = window.setTimeout(() => {
+              if (cancelled) return;
+              setBootProgress(100);
+              setBootStatus(COPY[settingsRef.current.language].loading.ready);
+              setBootReady(true);
+            }, 220);
+            timers.push(tDone);
+          }, 180);
+          timers.push(tAudio);
+        });
+      }, 60);
+      timers.push(tBuild);
+    });
+
+    return () => {
+      cancelled = true;
+      window.cancelAnimationFrame(raf1);
+      window.cancelAnimationFrame(raf2);
+      timers.forEach((id) => window.clearTimeout(id));
+      engine?.dispose();
+      engineRef.current = null;
+    };
+  }, [engineGeneration]);
+
+  const mergeMenuSettings = useCallback((menuSettings: SettingsState): GameSettings => {
+    const next: GameSettings = {
+      ...settingsRef.current,
+      language: menuSettings.language,
+      graphicsQuality: menuSettings.graphicsQuality,
+      shadows: menuSettings.shadows,
+      brightnessCalibration: menuSettings.brightness,
+      muted: menuSettings.muteAll,
+      masterVolume: menuSettings.masterVolume / 100,
+      ambienceVolume: menuSettings.musicVolume / 100,
+      sfxVolume: menuSettings.sfxVolume / 100,
+      mouseSensitivity: menuSettings.cameraSensitivity,
+      reduceShake: menuSettings.reduceAnxietyShake,
+      headBobEnabled: menuSettings.headBobbing,
+      sdhSubtitles: menuSettings.sdhSubtitles,
+      englishSubtitles: menuSettings.englishSubtitles,
+      subtitlesEnabled: menuSettings.sdhSubtitles || menuSettings.englishSubtitles,
+    };
+    document.documentElement.lang = next.language;
+    document.documentElement.dir = next.language === 'fa' ? 'rtl' : 'ltr';
+    settingsRef.current = next;
+    setSettings(next);
+    savePersistedSettings(next);
+    return next;
+  }, []);
+
+  const handleMenuSettingsChange = useCallback(
+    (menuSettings: SettingsState) => {
+      const next = mergeMenuSettings(menuSettings);
+      engineRef.current?.updateSettings(next);
+    },
+    [mergeMenuSettings],
+  );
+
+  const handleStartDive = useCallback(
+    (menuSettings: SettingsState) => {
+      requestMobileFullscreen();
+      tryLockLandscapeOrientation();
+      const next = mergeMenuSettings(menuSettings);
+      engineRef.current?.updateSettings(next);
+      void engineRef.current?.startDive();
+    },
+    [mergeMenuSettings],
+  );
+
+  const handleContinueGame = useCallback(
+    (menuSettings: SettingsState, save: CheckpointSaveData) => {
+      requestMobileFullscreen();
+      tryLockLandscapeOrientation();
+      const next = mergeMenuSettings(menuSettings);
+      engineRef.current?.updateSettings(next);
+      void engineRef.current?.continueFromCheckpoint(save);
+    },
+    [mergeMenuSettings],
+  );
+
+  const handleMenuHoverStart = useCallback((hovering: boolean) => {
+    engineRef.current?.setMenuHoverStart(hovering);
+  }, []);
+
+  const handleMenuViewChange = useCallback((view: MenuCameraView) => {
+    engineRef.current?.setMenuView(view);
+  }, []);
+
+  const handleUnlockAudio = useCallback(() => {
+    requestMobileFullscreen();
+    tryLockLandscapeOrientation();
+    void engineRef.current?.unlockAudio();
+  }, []);
+
+  const handleLoadingEnterStart = useCallback(() => {
+    requestMobileFullscreen();
+    tryLockLandscapeOrientation();
+    void engineRef.current?.unlockAudio();
+  }, []);
+
+  const handleLoadingEnterComplete = useCallback(() => {
+    tryLockLandscapeOrientation();
+    setHasEnteredHouse(true);
+  }, []);
+
+  const handleUpdateSettings = useCallback((next: GameSettings) => {
+    document.documentElement.lang = next.language;
+    document.documentElement.dir = next.language === 'fa' ? 'rtl' : 'ltr';
+    settingsRef.current = next;
+    setSettings(next);
+    savePersistedSettings(next);
+    engineRef.current?.updateSettings(next);
+  }, []);
+
+  const handleConfirmCalibration = useCallback(() => {
+    requestMobileFullscreen();
+    tryLockLandscapeOrientation();
+    engineRef.current?.confirmCalibration();
+  }, []);
+
+  const handleStart = useCallback(() => {
+    requestMobileFullscreen();
+    tryLockLandscapeOrientation();
+    void engineRef.current?.startGame();
+  }, []);
+
+  const handleOrientationBlockedChange = useCallback((blocked: boolean) => {
+    engineRef.current?.setOrientationBlocked(blocked);
+  }, []);
+
+  useEffect(() => {
+    const onFullscreenChange = () => {
+      if (document.fullscreenElement) {
+        tryLockLandscapeOrientation();
+      }
+    };
+    document.addEventListener('fullscreenchange', onFullscreenChange);
+    return () => {
+      document.removeEventListener('fullscreenchange', onFullscreenChange);
+    };
+  }, []);
+
+  const handlePause = useCallback(() => {
+    engineRef.current?.pauseGame();
+  }, []);
+
+  const handleResume = useCallback(() => {
+    requestMobileFullscreen();
+    engineRef.current?.resumeGame();
+  }, []);
+
+  const handleToggleInventory = useCallback(() => {
+    engineRef.current?.toggleInventory();
+  }, []);
+
+  const handleOpenInventoryItem = useCallback((id: Inspect3DItemId) => {
+    engineRef.current?.useInventoryItem(id);
+  }, []);
+
+  const handleDropInventoryItem = useCallback((id: Inspect3DItemId) => {
+    engineRef.current?.dropInventoryItem(id);
+  }, []);
+
+  const handleTakeInspected = useCallback(() => {
+    engineRef.current?.takeInspectedItem();
+  }, []);
+
+  const handleCloseInspection = useCallback(() => {
+    engineRef.current?.closeInspection();
+  }, []);
+
+  const handleRotateInspection = useCallback((dx: number, dy: number) => {
+    engineRef.current?.rotateInspection3D(dx, dy);
+  }, []);
+
+  const handleCycleLantern = useCallback(() => {
+    engineRef.current?.cycleLanternMode();
+  }, []);
+
+  const handleSelectLanternMode = useCallback((mode: LanternMode) => {
+    engineRef.current?.setLanternMode(mode);
+  }, []);
+
+  const handleInspect = useCallback(() => {
+    engineRef.current?.inspectHoveredProp();
+  }, []);
+
+  const handleJoystickMove = useCallback((x: number, y: number) => {
+    engineRef.current?.setJoystickInput(x, y);
+  }, []);
+
+  const handleTouchLookDelta = useCallback((dx: number, dy: number) => {
+    engineRef.current?.applyTouchLookDelta(dx, dy);
+  }, []);
+
+  const handleSubmitLockbox = useCallback((code: string) => {
+    return engineRef.current?.tryUnlockBox(code) ?? false;
+  }, []);
+
+  const handleCloseLockbox = useCallback(() => {
+    engineRef.current?.closeLockbox();
+  }, []);
+
+  const handleDialClick = useCallback(() => {
+    engineRef.current?.playLockboxDialClick();
+  }, []);
+
+  const handleRotateJigsawPiece = useCallback((deltaRad: number) => {
+    engineRef.current?.rotateJigsawPiece(deltaRad);
+  }, []);
+
+  const handleCloseJigsaw = useCallback(() => {
+    engineRef.current?.closeJigsawPuzzle();
+  }, []);
+
+  const handleToggleCrouch = useCallback(() => {
+    engineRef.current?.toggleCrouch();
+  }, []);
+
+  const handleSelectEndingChoice = useCallback((choice: 'awakening' | 'denial') => {
+    engineRef.current?.selectEndingChoice(choice);
+  }, []);
+
+  const handleReturnToMainMenu = useCallback(() => {
+    autoStartLoopRef.current = false;
+    engineRef.current?.dispose();
+    engineRef.current = null;
+    setHud({ ...INITIAL_HUD });
+    setEngineGeneration((gen) => gen + 1);
+  }, []);
+
+  const handleRestartEternalLoop = useCallback(() => {
+    autoStartLoopRef.current = true;
+    engineRef.current?.dispose();
+    engineRef.current = null;
+    setHud({
+      ...INITIAL_HUD,
+      phase: 'playing',
+      endingFade: 1,
+    });
+    setEngineGeneration((gen) => gen + 1);
+  }, []);
+
+  const showMainMenu = hud.phase === 'menu' || hud.phase === 'diving';
+  const showGameHud =
+    hud.phase !== 'menu' &&
+    hud.phase !== 'diving' &&
+    hud.phase !== 'calibration' &&
+    hud.phase !== 'title';
+
+  return (
+    <main className="relative h-screen w-screen overflow-hidden bg-[#07090D]">
+      <div
+        ref={mountRef}
+        className="h-full w-full"
+        style={
+          hud.webglError
+            ? { filter: `brightness(${settings.brightnessCalibration})` }
+            : undefined
+        }
+      />
+
+      {showMainMenu && (
+        <MainMenu
+          onStartDive={handleStartDive}
+          onContinueGame={handleContinueGame}
+          onSettingsChange={handleMenuSettingsChange}
+          onMenuViewChange={handleMenuViewChange}
+          onHoverStartChange={handleMenuHoverStart}
+          isExiting={hud.phase === 'diving'}
+          audioUnlocked={hud.audioUnlocked}
+          showAudioGate={hasEnteredHouse && hud.showAudioGate}
+          onUnlockAudio={handleUnlockAudio}
+          initialSettings={{
+            language: settings.language,
+            graphicsQuality: settings.graphicsQuality,
+            shadows: settings.shadows,
+            brightness: settings.brightnessCalibration,
+            muteAll: settings.muted,
+            masterVolume: Math.round(settings.masterVolume * 100),
+            musicVolume: Math.round(settings.ambienceVolume * 100),
+            sfxVolume: Math.round(settings.sfxVolume * 100),
+            cameraSensitivity: settings.mouseSensitivity,
+            reduceAnxietyShake: settings.reduceShake,
+            headBobbing: settings.headBobEnabled,
+            sdhSubtitles: settings.sdhSubtitles,
+            englishSubtitles: settings.englishSubtitles,
+          }}
+        />
+      )}
+
+      {!hasEnteredHouse && (
+        <LoadingScreen
+          progress={bootProgress}
+          statusText={bootStatus}
+          language={settings.language}
+          isReady={bootReady}
+          onEnterStart={handleLoadingEnterStart}
+          onEnter={handleLoadingEnterComplete}
+        />
+      )}
+
+      {showGameHud && (
+        <GameHUD
+          hud={hud}
+          settings={settings}
+          onConfirmCalibration={handleConfirmCalibration}
+          onStart={handleStart}
+          onPause={handlePause}
+          onResume={handleResume}
+          onToggleInventory={handleToggleInventory}
+          onOpenInventoryItem={handleOpenInventoryItem}
+          onDropInventoryItem={handleDropInventoryItem}
+          onTakeInspected={handleTakeInspected}
+          onCloseInspection={handleCloseInspection}
+          onRotateInspection={handleRotateInspection}
+          onCycleLantern={handleCycleLantern}
+          onSelectLanternMode={handleSelectLanternMode}
+          onInspect={handleInspect}
+          onUpdateSettings={handleUpdateSettings}
+          onJoystickMove={handleJoystickMove}
+          onTouchLookDelta={handleTouchLookDelta}
+          onSubmitLockbox={handleSubmitLockbox}
+          onCloseLockbox={handleCloseLockbox}
+          onDialClick={handleDialClick}
+          onRotateJigsawPiece={handleRotateJigsawPiece}
+          onCloseJigsaw={handleCloseJigsaw}
+          onToggleCrouch={handleToggleCrouch}
+          onSelectEndingChoice={handleSelectEndingChoice}
+          onReturnToMainMenu={handleReturnToMainMenu}
+          onRestartEternalLoop={handleRestartEternalLoop}
+        />
+      )}
+
+      <OrientationBlockerOverlay
+        language={settings.language}
+        onBlockedChange={handleOrientationBlockedChange}
+      />
+    </main>
+  );
+}
