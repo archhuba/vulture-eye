@@ -1,6 +1,6 @@
 import type * as THREE from 'three';
 import type { ProceduralTexturePack } from './textures';
-import type { Language } from './types';
+import type { Language, ResolvedGraphicsQuality } from './types';
 import {
   buildLivingRoom,
   type AABB2D,
@@ -13,13 +13,14 @@ export type { AABB2D, SmellZone };
 
 export type Act1RoomResult = Omit<
   LivingRoomResult,
-  'sharedMaterials' | 'dims' | 'allInteractables' | 'isOnLivingRugAt' | 'updateExitDoor'
+  'dims' | 'allInteractables' | 'isOnLivingRugAt' | 'updateExitDoor'
 > &
   Omit<HallwayResult, 'colliders' | 'isOnHallwayRugAt' | 'updateHallwayDoors'> & {
     interactables: THREE.Object3D[];
     isOnRugAt: (x: number, z: number) => boolean;
     updateHallwayAndDoors: (elapsed: number, dt: number) => void;
     update: (elapsed: number, dt: number) => { chairRockVelocity: number };
+    setGraphicsQuality: (quality: ResolvedGraphicsQuality) => void;
   };
 
 export function buildAct1LivingRoom(
@@ -46,6 +47,10 @@ export function buildAct1LivingRoom(
     updateHallwayAndDoors(elapsed, dt);
     return living.updateLivingRoom(elapsed, dt);
   };
+  const setGraphicsQuality = (quality: ResolvedGraphicsQuality) => {
+    living.setGraphicsQuality?.(quality);
+    hallway.setHallwayGraphicsQuality?.(quality);
+  };
 
   return {
     ...living,
@@ -55,5 +60,6 @@ export function buildAct1LivingRoom(
     isOnRugAt,
     updateHallwayAndDoors,
     update,
+    setGraphicsQuality,
   };
 }

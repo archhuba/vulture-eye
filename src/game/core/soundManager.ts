@@ -20,6 +20,7 @@ import {
  */
 export type AcousticProfileName =
   | 'creaking_door'
+  | 'cctv_door_open'
   | 'floorboard_wood'
   | 'heavy_knock'
   | 'clock_ticking'
@@ -29,6 +30,7 @@ export type AcousticProfileName =
   | 'fireplace_crackle'
   | 'water_drip'
   | 'kitchen_clock'
+  | 'kitchen_radio'
   | 'fridge_hum'
   | 'oldman_window_rain'
   | 'library_books_fall'
@@ -65,6 +67,17 @@ export const ACOUSTIC_PROFILES: Record<AcousticProfileName, AcousticProfile> = {
     nearLowpassHz: 12500,
     farLowpassHz: 1050,
     occludedLowpassHz: 600,
+    spatial: true,
+  },
+  cctv_door_open: {
+    baseVolume: 0.84,
+    refDistance: 4.5,
+    maxDistance: 24.0,
+    rolloffFactor: 0.65,
+    pitchJitterCents: 18,
+    nearLowpassHz: 15000,
+    farLowpassHz: 4800,
+    occludedLowpassHz: 1800,
     spatial: true,
   },
   floorboard_wood: {
@@ -164,6 +177,17 @@ export const ACOUSTIC_PROFILES: Record<AcousticProfileName, AcousticProfile> = {
     nearLowpassHz: 14500,
     farLowpassHz: 1200,
     occludedLowpassHz: 650,
+    spatial: true,
+  },
+  kitchen_radio: {
+    baseVolume: 0.86,
+    refDistance: 1.4,
+    maxDistance: 13.0,
+    rolloffFactor: 1.15,
+    pitchJitterCents: 0,
+    nearLowpassHz: 14500,
+    farLowpassHz: 1800,
+    occludedLowpassHz: 680,
     spatial: true,
   },
   fridge_hum: {
@@ -316,6 +340,18 @@ export const SOUND_REGISTRY: Record<string, SoundDefinition> = {
     profile: 'floorboard_wood',
     volumeScale: 0.55,
   },
+  stone_dial_grind: {
+    url: '/audio/stone_dial_grind.mp3',
+    profile: 'floorboard_wood',
+    loop: true,
+    volumeScale: 1.0,
+  },
+  puzzle_solved: {
+    url: '/audio/puzzle_solved.mp3',
+    profile: 'heavy_knock',
+    loop: false,
+    volumeScale: 0.95,
+  },
   footstep_wood_normal: {
     url: FOOTSTEP_NORMAL_URL,
     profile: 'footstep',
@@ -369,6 +405,12 @@ export const SOUND_REGISTRY: Record<string, SoundDefinition> = {
   kitchen_clock: {
     url: '/audio/kitchen_clock.mp3',
     profile: 'kitchen_clock',
+    loop: false,
+    volumeScale: 1.0,
+  },
+  morse_0930: {
+    url: '/audio/morse_0930.mp3',
+    profile: 'kitchen_radio',
     loop: false,
     volumeScale: 1.0,
   },
@@ -443,6 +485,14 @@ interface TrackedSpatialEmitter {
   occluded: boolean;
   lastCutoffHz: number;
   disposed: boolean;
+  buffer: AudioBuffer | null;
+  loop: boolean;
+  startedAtCtxTime: number;
+  startOffsetSec: number;
+  playbackRate: number;
+  sliceDurationSec: number | null;
+  pausedByGame: boolean;
+  pausedOffsetSec: number;
 }
 
 // Pre-allocated scratch vectors for zero-GC per-frame distance & filtering updates
@@ -669,6 +719,7 @@ export class SpatialSoundManager {
   private activeEndingVariant: 'awakening' | 'denial' | null = null;
   private activeMusicBaseGain = 0.52;
   private musicRequestToken = 0;
+  private gamePaused = false;
   private sdhCueCallback: ((faCue: string, enCue: string, durationMs?: number) => void) | null = null;
   private lastDoorSdhAt = 0;
 
@@ -945,6 +996,24 @@ export class SpatialSoundManager {
   }
 
   /**
+   * Plays a clear, spatialized 3D HRTF door-opening sound anchored at the Living Room
+   * exit door during the Act 2 CCTV video (~6.5s), tuned so it reaches the player
+   * audibly from behind/side even while facing the TV across the room.
+   */
+  public playCctvDoorOpen(doorAnchor: THREE.Object3D): void {
+    this.lastDoorSdhAt = performance.now();
+    this.emitSdhCue('[صدای باز شدن درِ پشت سر]', '[Door creaks open behind you]', 2600);
+    const chosenUrl = DOOR_OPEN_URLS[Math.random() < 0.5 ? 0 : 1];
+    this.playOnObject('cctv_room_door_open', doorAnchor, {
+      url: chosenUrl,
+      profile: 'cctv_door_open',
+      volumeScale: 1.0,
+      pitchJitterCents: 18,
+      occluded: false,
+    });
+  }
+
+  /**
    * Plays `/audio/door_close.mp3` (~0.22 volume) via 3D HRTF `PositionalAudio`
    * attached directly to the door's `doorLeaf` when the door closes/latches.
    */
@@ -1106,12 +1175,12 @@ export class SpatialSoundManager {
 
   /**
    * Plays `/audio/kitchen_clock.mp3` once as a 3D HRTF `PositionalAudio` source on the
-   * kitchen clock when solved to `12:00`. Skips any silent lead-in so the heavy initial
+   * kitchen clock when solved to `09:30`. Skips any silent lead-in so the heavy initial
    * chime/gong (`دنگ`) hits immediately at startling volume (~0.92), then smoothly
    * attenuates into the subtle, realistic ticking tail (~0.27) for the remainder.
    */
   public playKitchenClockSolved(targetObject: THREE.Object3D): void {
-    this.emitSdhCue('[زنگ ساعت دوازده می‌نوازد]', '[Clock chimes twelve]', 3200);
+    this.emitSdhCue('[زنگ ساعت به صدا درمی‌آید]', '[Grandfather clock chimes]', 3200);
     if (!this.listener || !this.camera) return;
     this.unlock();
 
@@ -1209,6 +1278,61 @@ export class SpatialSoundManager {
       const detuneCents = 1200 * Math.log2(rate);
       this.startEmitterPlayback(emitter, buffer, false, 0, detuneCents, null);
     });
+  }
+
+  /**
+   * Plays realistic 3D wooden cabinet door hinge creak on open or soft wood latch thud on close.
+   */
+  public playKitchenCabinetToggle(targetObject: THREE.Object3D, opening: boolean): void {
+    if (!this.listener || !this.camera) return;
+    this.unlock();
+    if (opening) {
+      const chosenUrl = DOOR_OPEN_URLS[Math.random() < 0.5 ? 0 : 1];
+      const baseVol = ACOUSTIC_PROFILES.creaking_door.baseVolume;
+      this.playOnObject('kitchen_cab_sfx', targetObject, {
+        url: chosenUrl,
+        profile: 'creaking_door',
+        volumeScale: (0.19 + Math.random() * 0.05) / baseVol,
+        pitchJitterCents: 45,
+        detuneOffsetCents: 185,
+      });
+    } else {
+      const baseVol = ACOUSTIC_PROFILES.creaking_door.baseVolume;
+      this.playOnObject('kitchen_cab_sfx', targetObject, {
+        url: DOOR_CLOSE_URL,
+        profile: 'creaking_door',
+        volumeScale: (0.24 + Math.random() * 0.05) / baseVol,
+        pitchJitterCents: 36,
+        detuneOffsetCents: 165,
+      });
+    }
+  }
+
+  /**
+   * Plays realistic 3D wooden drawer slide foley on open and soft wooden stop thud on close.
+   */
+  public playKitchenDrawerSlide(targetObject: THREE.Object3D, opening: boolean): void {
+    if (!this.listener || !this.camera) return;
+    this.unlock();
+    if (opening) {
+      const baseVol = ACOUSTIC_PROFILES.floorboard_wood.baseVolume;
+      this.playOnObject('kitchen_drawer_sfx', targetObject, {
+        url: '/audio/floorboard_open.mp3',
+        profile: 'floorboard_wood',
+        volumeScale: (0.22 + Math.random() * 0.05) / baseVol,
+        pitchJitterCents: 40,
+        detuneOffsetCents: 210,
+      });
+    } else {
+      const baseVol = ACOUSTIC_PROFILES.heavy_knock.baseVolume;
+      this.playOnObject('kitchen_drawer_sfx', targetObject, {
+        url: '/audio/cabinet_slam.mp3',
+        profile: 'heavy_knock',
+        volumeScale: (0.26 + Math.random() * 0.06) / baseVol,
+        pitchJitterCents: 35,
+        detuneOffsetCents: 220,
+      });
+    }
   }
 
   private rainAmbienceDucked = false;
@@ -1387,8 +1511,12 @@ export class SpatialSoundManager {
 
     if (soundKey) {
       const emitter = map.get(soundKey);
-      if (emitter && emitter.audio.isPlaying) {
-        emitter.audio.stop();
+      if (emitter) {
+        emitter.pausedByGame = false;
+        emitter.pausedOffsetSec = 0;
+        if (emitter.audio.isPlaying) {
+          emitter.audio.stop();
+        }
       }
       const url = normalizeUrl(this.registry.get(soundKey)?.url);
       if (url) this.releaseLargeBufferIfUnused(url);
@@ -1396,11 +1524,92 @@ export class SpatialSoundManager {
     }
 
     for (const emitter of map.values()) {
+      emitter.pausedByGame = false;
+      emitter.pausedOffsetSec = 0;
       if (emitter.audio.isPlaying) {
         emitter.audio.stop();
       }
       const url = normalizeUrl(this.registry.get(emitter.key)?.url);
       if (url) this.releaseLargeBufferIfUnused(url);
+    }
+  }
+
+  /**
+   * Returns true if a specific 3D spatial sound is actively playing (or game-paused mid-clip) on `targetObject`.
+   */
+  public isSoundPlayingOnObject(soundKey: string, targetObject: THREE.Object3D): boolean {
+    const emitter = this.emittersByObject.get(targetObject)?.get(soundKey);
+    if (!emitter || emitter.disposed) return false;
+    return emitter.audio.isPlaying || emitter.pausedByGame;
+  }
+
+  /**
+   * Synchronizes all active 3D spatial `PositionalAudio` emitters with the game's pause/resume state
+   * by capturing exact playback offset on pause and resuming seamlessly from that timestamp on resume.
+   */
+  public setPaused(paused: boolean): void {
+    if (this.gamePaused === paused) return;
+    this.gamePaused = paused;
+    const ctx = this.listener?.context ?? null;
+    if (!ctx) return;
+
+    const now = ctx.currentTime;
+    if (paused) {
+      for (let i = 0; i < this.activeEmitters.length; i++) {
+        const emitter = this.activeEmitters[i];
+        if (emitter.disposed || !emitter.audio.isPlaying || !emitter.buffer) continue;
+
+        const elapsed = Math.max(0, (now - emitter.startedAtCtxTime) * emitter.playbackRate);
+        const totalDuration = emitter.sliceDurationSec ?? emitter.buffer.duration;
+        let nextOffset = emitter.startOffsetSec + elapsed;
+        if (emitter.loop && emitter.buffer.duration > 0) {
+          nextOffset = nextOffset % emitter.buffer.duration;
+        } else if (nextOffset >= emitter.startOffsetSec + totalDuration - 0.02) {
+          // Already finished naturally; no need to resume
+          try {
+            emitter.audio.stop();
+          } catch {
+            // Ignore
+          }
+          continue;
+        }
+
+        emitter.pausedByGame = true;
+        emitter.pausedOffsetSec = Math.max(0, nextOffset);
+        try {
+          emitter.audio.stop();
+        } catch {
+          // Ignore
+        }
+      }
+    } else {
+      for (let i = 0; i < this.activeEmitters.length; i++) {
+        const emitter = this.activeEmitters[i];
+        if (emitter.disposed || !emitter.pausedByGame || !emitter.buffer) continue;
+
+        emitter.pausedByGame = false;
+        const resumeOffset = clamp(emitter.pausedOffsetSec, 0, Math.max(0, emitter.buffer.duration - 0.02));
+        emitter.audio.setBuffer(emitter.buffer);
+        emitter.audio.setLoop(emitter.loop);
+        emitter.audio.offset = resumeOffset;
+        if (!emitter.loop && emitter.sliceDurationSec !== null) {
+          const remaining = emitter.startOffsetSec + emitter.sliceDurationSec - resumeOffset;
+          if (remaining <= 0.02) continue;
+          emitter.audio.duration = remaining;
+          emitter.sliceDurationSec = remaining;
+        } else {
+          emitter.audio.duration = undefined;
+        }
+        emitter.audio.setPlaybackRate(emitter.playbackRate);
+        emitter.startOffsetSec = resumeOffset;
+        emitter.startedAtCtxTime = now;
+
+        try {
+          emitter.audio.play();
+        } catch {
+          // Ignore autoplay resume race
+        }
+      }
     }
   }
 
@@ -2002,6 +2211,14 @@ export class SpatialSoundManager {
       occluded: false,
       lastCutoffHz: profile.nearLowpassHz,
       disposed: false,
+      buffer: null,
+      loop: false,
+      startedAtCtxTime: 0,
+      startOffsetSec: 0,
+      playbackRate: 1,
+      sliceDurationSec: null,
+      pausedByGame: false,
+      pausedOffsetSec: 0,
     };
 
     map.set(soundKey, emitter);
@@ -2039,9 +2256,13 @@ export class SpatialSoundManager {
 
     audio.setBuffer(buffer);
     audio.setLoop(loop);
+    let startOffset = 0;
+    let sliceDuration: number | null = null;
     if (slice && !loop) {
-      audio.offset = slice.startTime;
-      audio.duration = slice.duration;
+      startOffset = slice.startTime;
+      sliceDuration = slice.duration;
+      audio.offset = startOffset;
+      audio.duration = sliceDuration;
     } else {
       audio.offset = 0;
       audio.duration = undefined;
@@ -2053,6 +2274,14 @@ export class SpatialSoundManager {
     const playbackRate = clamp(Math.pow(2, totalCents / 1200), 0.5, 2.0);
     audio.setPlaybackRate(playbackRate);
 
+    emitter.buffer = buffer;
+    emitter.loop = loop;
+    emitter.startOffsetSec = startOffset;
+    emitter.sliceDurationSec = sliceDuration;
+    emitter.playbackRate = playbackRate;
+    emitter.pausedByGame = false;
+    emitter.pausedOffsetSec = startOffset;
+
     // Initialize lowpass immediately to accurate distance cutoff before starting playback
     if (this.camera && this.listener) {
       this.camera.getWorldPosition(_listenerWorldPos);
@@ -2061,6 +2290,12 @@ export class SpatialSoundManager {
       const initialHz = this.computeCutoffFrequency(profile, distance, emitter.occluded);
       lowpass.frequency.setValueAtTime(initialHz, this.listener.context.currentTime);
       emitter.lastCutoffHz = initialHz;
+      emitter.startedAtCtxTime = this.listener.context.currentTime;
+    }
+
+    if (this.gamePaused) {
+      emitter.pausedByGame = true;
+      return;
     }
 
     try {

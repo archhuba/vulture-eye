@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { soundManager } from '../core/soundManager';
+import { GRAPHICS_TIER_PROFILES } from '../core/graphicsQuality';
 import type { ProceduralTexturePack } from '../textures';
-import type { GraphicsQuality, Language, PropId } from '../types';
+import type { Language, PropId, ResolvedGraphicsQuality } from '../types';
 import { createHorrorDoor, type HorrorDoorController } from './door';
 import { createPuzzleBox812 } from './puzzleBox812';
 import { createOilCan } from './oilCan';
@@ -54,7 +55,9 @@ export interface LivingRoomResult {
   dustMaterial: THREE.ShaderMaterial;
   moonLight: THREE.DirectionalLight;
   tvPosition: THREE.Vector3;
+  tvCharacterMount: THREE.Group;
   mirrorFocusPos: THREE.Vector3;
+  mirrorCharacterMount: THREE.Group;
   groundHeightAt: (z: number) => number;
   isOnLivingRugAt: (x: number, z: number) => boolean;
   toggleDrawer: (id: 'drawer_upper' | 'drawer_lower') => boolean;
@@ -81,16 +84,21 @@ export interface LivingRoomResult {
   setMenuPreviewDoorOpen: (open: boolean) => void;
   isExitDoorClosed: () => boolean;
   setMenuPreviewTVGlow: (active: boolean) => void;
+  setCctvHoldStaticAfterEnd: (hold: boolean) => void;
+  showTvShadowSilhouette: (active: boolean) => void;
+  setTvJumpscareLight: (intensity: number) => void;
+  triggerTvCrtShutoff: () => void;
   updateExitDoor: (dt: number) => void;
   updateLivingRoom: (elapsed: number, dt: number) => { chairRockVelocity: number };
   disposeExitDoor: () => void;
   hallwayDoorMesh: THREE.Mesh;
+  hallwayDoorAudioAnchor: THREE.Object3D;
   playCctvVideo?: (audioOpts?: { muted?: boolean; volume?: number }) => Promise<boolean>;
   pauseCctvVideo?: () => void;
   resumeCctvVideo?: () => void;
   setCctvAudio?: (audioOpts: { muted: boolean; volume: number }) => void;
   disposeCctvVideo?: () => void;
-  setGraphicsQuality?: (quality: GraphicsQuality) => void;
+  setGraphicsQuality?: (quality: ResolvedGraphicsQuality) => void;
 }
 
 export interface LivingRoomCctvCallbacks {
@@ -613,6 +621,11 @@ export function buildLivingRoom(
     exitHorrorDoor.doorLeaf.children.find((c): c is THREE.Mesh => c instanceof THREE.Mesh) ??
     (exitHorrorDoor.doorLeaf as unknown as THREE.Mesh);
 
+  const exitDoorCenterAnchor = new THREE.Object3D();
+  exitDoorCenterAnchor.name = 'living_room_exit_door_audio_anchor';
+  exitDoorCenterAnchor.position.set(0.45, 1.15, 0.04);
+  exitHorrorDoor.doorLeaf.add(exitDoorCenterAnchor);
+
   // --- 4. Stone/Brick Fireplace with Dying Embers (Upper West Wall, X=-4.6, Z=-3.4) ---
   const hearthGroup = new THREE.Group();
   hearthGroup.position.set(-4.62, UPPER_Y, -3.4);
@@ -811,12 +824,20 @@ export function buildLivingRoom(
     roughness: 0.12,
     clearcoat: 0.75,
     clearcoatRoughness: 0.18,
+    transparent: true,
+    opacity: 1.0,
   });
   const mirrorGlass = new THREE.Mesh(new THREE.PlaneGeometry(0.75, 1.68), mirrorGlassMat);
   mirrorGlass.position.set(0, 1.12, 0.008);
+  mirrorGlass.renderOrder = 2;
   mirrorGroup.add(mirrorGlass);
 
-  // Pale "Vulture Eye" Reflection Overlay Plane (cleanly offset at z = +0.018, revealed during climax)
+  // Mount point behind the tarnished mirror glass where the 3D Old Man stands during the Act 1 reveal
+  const mirrorCharacterMount = new THREE.Group();
+  mirrorCharacterMount.position.set(0, 0.04, -0.23);
+  mirrorGroup.add(mirrorCharacterMount);
+
+  // Legacy reflection overlay kept inactive (replaced by real 3D Old Man inside mirrorCharacterMount)
   const vultureRefMat = new THREE.MeshBasicMaterial({
     map: textures.vultureEyeReflection,
     transparent: true,
@@ -826,6 +847,7 @@ export function buildLivingRoom(
   const vultureRefPlane = new THREE.Mesh(new THREE.PlaneGeometry(0.74, 1.66), vultureRefMat);
   vultureRefPlane.position.set(0, 1.12, 0.018);
   vultureRefPlane.renderOrder = 2;
+  vultureRefPlane.visible = false;
   mirrorGroup.add(vultureRefPlane);
 
   // Smoothly Sculpted Non-Clipping Draped Linen Cloth Mesh
@@ -1302,10 +1324,11 @@ export function buildLivingRoom(
   colliders.push({ minX: 4.02, maxX: 4.98, minZ: 3.12, maxZ: 4.58 });
 
   // --- 11. Vintage B&W CRT Television — Powered OFF by Default (Lower SW Corner, X=-4.1, Z=4.65) ---
-  const tvPosition = new THREE.Vector3(-4.1, 0.9, 4.65);
+  const tvPosition = new THREE.Vector3(-4.1, 1.22, 4.65);
   const tvGroup = new THREE.Group();
   tvGroup.position.set(-4.1, 0, 4.65);
   tvGroup.rotation.y = Math.PI * 0.72;
+  tvGroup.scale.setScalar(1.45);
 
   const tvStand = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.56, 0.56), trimWoodMat);
   tvStand.position.y = 0.28;
@@ -1329,6 +1352,11 @@ export function buildLivingRoom(
   crtScreen.position.set(-0.06, 0.84, 0.255);
   tvGroup.add(crtScreen);
 
+  const tvCharacterMount = new THREE.Group();
+  tvCharacterMount.name = 'tv_screen_character_mount';
+  tvCharacterMount.position.set(-0.06, 0.84, 0.255);
+  tvGroup.add(tvCharacterMount);
+
   // Rotary channel dials & rabbit-ear antennas
   [0.92, 0.78].forEach((dy) => {
     const dial = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.02, 12), brassMat);
@@ -1343,12 +1371,12 @@ export function buildLivingRoom(
     tvGroup.add(ant);
   });
 
-  const crtLight = new THREE.PointLight(0xaec2d8, 0, 3.6, 2.0);
-  crtLight.position.set(-3.75, 0.92, 4.25);
+  const crtLight = new THREE.PointLight(0xaec2d8, 0, 4.6, 2.0);
+  crtLight.position.set(-3.62, 1.24, 4.08);
   crtLight.visible = true;
   livingRoomGroup.add(crtLight);
   livingRoomGroup.add(tvGroup);
-  colliders.push({ minX: -4.7, maxX: -3.5, minZ: 4.05, maxZ: 5.25 });
+  colliders.push({ minX: -4.85, maxX: -3.35, minZ: 3.9, maxZ: 5.4 });
 
   // --- 12. Tall Warped Wooden Bookshelves + Leaning Books + Crooked Paintings ---
   const buildBookshelf = (x: number, y: number, z: number, rotY: number) => {
@@ -1432,9 +1460,7 @@ export function buildLivingRoom(
     livingRoomGroup.add(pg);
   };
   addCrookedPainting(textures.paintingOldMan, -1.8, 1.98, 5.96, Math.PI, 0.05);
-  addCrookedPainting(textures.paintingEyeClock, 4.96, 2.0, -0.35, -Math.PI / 2, -0.04);
   addCrookedPainting(textures.paintingShadowChair, -2.05, UPPER_Y + 1.88, -5.96, 0, 0.035);
-  addCrookedPainting(textures.paintingSplitMirror, -4.96, 1.98, 3.15, Math.PI / 2, -0.05);
 
   // --- 13. Room-Wide Lantern-Reactive Microscopic Dust Particles (180 optimized for 60 FPS mobile) ---
   const dustCount = 180;
@@ -1630,6 +1656,9 @@ export function buildLivingRoom(
   let hasPlayedCctvVideo = false;
   let cctvPlayStarting = false;
   let cctvEnded = false;
+  let cctvHoldStaticAfterEnd = false;
+  let cctvSilhouetteActive = false;
+  let tvJumpscareLightIntensity = 0;
   let doorCreakAt7sTriggered = false;
   let crtShutoffAnimTimer = -1;
   let crtShutoffCanvas: HTMLCanvasElement | null = null;
@@ -1657,6 +1686,7 @@ export function buildLivingRoom(
 
   const turnOffCrtScreenImmediate = () => {
     crtShutoffAnimTimer = -1;
+    cctvSilhouetteActive = false;
     if (crtShutoffTex) {
       crtShutoffTex.dispose();
       crtShutoffTex = null;
@@ -1706,7 +1736,7 @@ export function buildLivingRoom(
       !cctvEnded &&
       !doorCreakAt7sTriggered &&
       cctvVideo &&
-      cctvVideo.currentTime >= 7.0
+      cctvVideo.currentTime >= 6.5
     ) {
       doorCreakAt7sTriggered = true;
       cctvCallbacks.onDoorCreak7s?.();
@@ -1717,9 +1747,85 @@ export function buildLivingRoom(
     if (cctvDisposed || cctvEnded) return;
     cctvEnded = true;
     cctvActive = false;
-    tvPoweredOn = false;
     menuTvPreview = false;
     if (cctvVideo) {
+      try {
+        cctvVideo.pause();
+      } catch {
+        // Ignore
+      }
+    }
+    if (cctvHoldStaticAfterEnd) {
+      tvPoweredOn = true;
+      textures.updateCrtStatic(0, cctvSilhouetteActive, true);
+      crtMat.map = textures.crtStaticTexture;
+      crtMat.emissiveMap = textures.crtStaticTexture;
+      crtMat.color.setHex(0xffffff);
+      crtMat.emissive.setHex(0xdce6f2);
+      crtMat.emissiveIntensity = roomBlackout ? 0 : cctvSilhouetteActive ? 1.05 : 0.92;
+      crtMat.roughness = 0.38;
+      crtMat.needsUpdate = true;
+      crtLight.intensity = roomBlackout ? 0 : cctvSilhouetteActive ? 0.65 : 0.55;
+      return;
+    }
+    tvPoweredOn = false;
+    cctvCallbacks.onEnded?.();
+    startCrtTurnOffAnimation();
+  };
+
+  const setCctvHoldStaticAfterEnd = (hold: boolean) => {
+    cctvHoldStaticAfterEnd = hold;
+  };
+
+  const showTvShadowSilhouette = (active: boolean) => {
+    cctvSilhouetteActive = active;
+    if (active) {
+      cctvHoldStaticAfterEnd = true;
+      cctvActive = false;
+      cctvEnded = true;
+      tvPoweredOn = true;
+      menuTvPreview = false;
+      if (cctvVideo && !cctvVideo.paused) {
+        try {
+          cctvVideo.pause();
+        } catch {
+          // Ignore
+        }
+      }
+      textures.updateCrtStatic(0, true, true);
+      crtMat.map = textures.crtStaticTexture;
+      crtMat.emissiveMap = textures.crtStaticTexture;
+      crtMat.color.setHex(0xffffff);
+      crtMat.emissive.setHex(0xdce6f2);
+      crtMat.emissiveIntensity = roomBlackout ? 0 : 1.08;
+      crtMat.roughness = 0.34;
+      crtMat.metalness = 0.06;
+      crtMat.needsUpdate = true;
+      crtLight.intensity = roomBlackout ? 0 : 0.68;
+    }
+  };
+
+  const setTvJumpscareLight = (intensity: number) => {
+    tvJumpscareLightIntensity = Math.max(0, intensity);
+    if (tvJumpscareLightIntensity > 0.01 && !roomBlackout) {
+      crtLight.intensity = tvJumpscareLightIntensity;
+      crtMat.emissiveIntensity = 1.35;
+    } else if (!cctvActive && !tvPoweredOn) {
+      crtLight.intensity = 0;
+    }
+  };
+
+  const triggerTvCrtShutoff = () => {
+    cctvHoldStaticAfterEnd = false;
+    cctvSilhouetteActive = false;
+    tvJumpscareLightIntensity = 0;
+    if (!cctvEnded) {
+      cctvEnded = true;
+    }
+    cctvActive = false;
+    tvPoweredOn = false;
+    menuTvPreview = false;
+    if (cctvVideo && !cctvVideo.paused) {
       try {
         cctvVideo.pause();
       } catch {
@@ -1989,6 +2095,7 @@ export function buildLivingRoom(
     doorAjar = false;
     doorWideOpen = false;
     menuDoorPreview = false;
+    cctvSilhouetteActive = false;
     exitDoorMode = 'closed';
     exitHorrorDoor.close(0.01);
     exitHorrorDoor.update(1.0);
@@ -2015,17 +2122,45 @@ export function buildLivingRoom(
   };
 
   const setMirrorVultureOpacity = (alpha: number) => {
-    vultureRefMat.opacity = THREE.MathUtils.clamp(alpha, 0, 1);
+    const clamped = THREE.MathUtils.clamp(alpha, 0, 1);
+    vultureRefMat.opacity = 0;
+    vultureRefPlane.visible = false;
+    const revealing = clamped > 0.01;
+    mirrorBackPanel.visible = !revealing;
+    mirrorGlassMat.opacity = revealing ? THREE.MathUtils.lerp(1.0, 0.24, clamped) : 1.0;
+    mirrorGlassMat.depthWrite = !revealing;
   };
 
-  let currentQuality: GraphicsQuality = 'high';
+  let currentQuality: ResolvedGraphicsQuality = 'high';
+  let currentProfile = GRAPHICS_TIER_PROFILES.high;
 
-  const setGraphicsQuality = (quality: GraphicsQuality) => {
+  const setGraphicsQuality = (quality: ResolvedGraphicsQuality) => {
     currentQuality = quality;
-    const dustRatio = quality === 'low' ? 0.35 : quality === 'medium' ? 0.7 : 1.0;
-    dustGeo.setDrawRange(0, Math.max(1, Math.round(dustCount * dustRatio)));
+    currentProfile = GRAPHICS_TIER_PROFILES[quality];
+
+    dustPoints.visible = currentProfile.dustEnabled;
+    if (currentProfile.dustEnabled) {
+      dustGeo.setDrawRange(0, Math.max(1, Math.round(dustCount * currentProfile.dustDensity)));
+    } else {
+      dustGeo.setDrawRange(0, 0);
+    }
+
+    steamPoints.visible = currentProfile.dustEnabled;
+    if (currentProfile.dustEnabled) {
+      steamGeo.setDrawRange(0, Math.max(1, Math.round(steamCount * currentProfile.dustDensity)));
+    } else {
+      steamGeo.setDrawRange(0, 0);
+    }
+
+    mirrorGlassMat.clearcoat =
+      quality === 'potato' ? 0 : quality === 'low' ? 0.25 : quality === 'medium' ? 0.55 : 0.75;
+
     if (!roomBlackout) {
-      windowBounce.intensity = quality === 'low' ? 0 : quality === 'medium' ? 1.35 : 1.8;
+      windowBounce.intensity =
+        quality === 'potato' || quality === 'low' ? 0 : quality === 'medium' ? 1.35 : 1.8;
+      if (currentProfile.secondaryLightsScale <= 0) {
+        emberLight.intensity = 0;
+      }
     }
   };
 
@@ -2050,7 +2185,12 @@ export function buildLivingRoom(
       }
     } else {
       moonLight.intensity = 0.6;
-      windowBounce.intensity = currentQuality === 'low' ? 0 : currentQuality === 'medium' ? 1.35 : 1.8;
+      windowBounce.intensity =
+        currentQuality === 'potato' || currentQuality === 'low'
+          ? 0
+          : currentQuality === 'medium'
+            ? 1.35
+            : 1.8;
       moonPlane.visible = true;
       emberBed.visible = true;
       if (tvPoweredOn) {
@@ -2105,11 +2245,15 @@ export function buildLivingRoom(
     }
 
     hiddenTextMaterial.uniforms.uTime.value = elapsed;
-    dustMaterial.uniforms.uTime.value = elapsed;
+    if (dustPoints.visible) {
+      dustMaterial.uniforms.uTime.value = elapsed;
+    }
 
-    // Animated rain trickle down window
-    textures.windowRainBump.offset.y = (textures.windowRainBump.offset.y + dt * 0.09) % 1;
-    textures.windowRainAlpha.offset.y = textures.windowRainBump.offset.y;
+    // Animated rain trickle down window (disabled on potato tier)
+    if (currentProfile.rainEnabled) {
+      textures.windowRainBump.offset.y = (textures.windowRainBump.offset.y + dt * 0.09) % 1;
+      textures.windowRainAlpha.offset.y = textures.windowRainBump.offset.y;
+    }
 
     // Animated B&W CRT static snow, CCTV video playback, OR CRT turn-off collapse animation
     if (crtShutoffAnimTimer >= 0) {
@@ -2148,23 +2292,40 @@ export function buildLivingRoom(
       if (cctvVideo?.ended) {
         handleCctvVideoEnded();
       } else if (!roomBlackout) {
-        crtLight.intensity = 0.68 + Math.sin(elapsed * 14) * 0.08;
+        crtLight.intensity =
+          tvJumpscareLightIntensity > 0.01
+            ? tvJumpscareLightIntensity
+            : 0.68 + Math.sin(elapsed * 14) * 0.08;
       }
-    } else if ((tvPoweredOn || menuTvPreview) && !roomBlackout && !hasPlayedCctvVideo && !cctvEnded) {
-      textures.updateCrtStatic(elapsed);
-      if (tvPoweredOn) {
+    } else if ((tvPoweredOn || menuTvPreview) && !roomBlackout && !cctvEnded) {
+      textures.updateCrtStatic(elapsed, cctvSilhouetteActive);
+      if (tvJumpscareLightIntensity > 0.01) {
+        crtLight.intensity = tvJumpscareLightIntensity;
+        crtMat.emissiveIntensity = 1.35;
+      } else if (tvPoweredOn) {
         crtLight.intensity = 0.42 + Math.random() * 0.2;
       } else {
         const pulse = 0.5 + 0.5 * Math.sin(elapsed * 9.3) * Math.cos(elapsed * 4.1);
         crtMat.emissiveIntensity = 0.42 + pulse * 0.14;
         crtLight.intensity = 0.26 + pulse * 0.12;
       }
+    } else if (tvPoweredOn && !roomBlackout && (cctvHoldStaticAfterEnd || cctvSilhouetteActive)) {
+      textures.updateCrtStatic(elapsed, cctvSilhouetteActive);
+      if (tvJumpscareLightIntensity > 0.01) {
+        crtLight.intensity = tvJumpscareLightIntensity;
+        crtMat.emissiveIntensity = 1.35;
+      } else {
+        crtLight.intensity = cctvSilhouetteActive
+          ? 0.58 + Math.random() * 0.14
+          : 0.46 + Math.random() * 0.18;
+      }
     }
 
     // Dying fireplace embers pulse + cozy low-volume 3D HRTF crackle loop (suppressed during blackout)
     if (!roomBlackout) {
       emberLight.intensity =
-        0.34 + Math.sin(elapsed * 5.2) * 0.08 + Math.cos(elapsed * 11.7) * 0.05;
+        (0.34 + Math.sin(elapsed * 5.2) * 0.08 + Math.cos(elapsed * 11.7) * 0.05) *
+        currentProfile.secondaryLightsScale;
       if (!fireplaceAudioActive && !livingRoomCulled && livingRoomGroup.visible) {
         setFireplaceAudioActive(true);
       }
@@ -2175,15 +2336,18 @@ export function buildLivingRoom(
     const rockVel = Math.cos(elapsed * 1.15) * 0.098;
     chairPivot.rotation.x = rockAngle;
 
-    // Gentle rising steam from boiling brass samovar
-    const sAttr = steamGeo.getAttribute('position') as THREE.BufferAttribute;
-    for (let i = 0; i < steamCount; i++) {
-      steamPhase[i] = (steamPhase[i] + dt * 0.22) % 1;
-      const p = steamPhase[i];
-      sAttr.setY(i, 1.32 + p * 0.78);
-      sAttr.setX(i, Math.sin(elapsed * 1.6 + i) * 0.03 * (0.5 + p));
+    // Gentle rising steam from boiling brass samovar (skipped when indoor particles disabled)
+    if (steamPoints.visible) {
+      const sAttr = steamGeo.getAttribute('position') as THREE.BufferAttribute;
+      const activeSteam = Math.max(1, Math.round(steamCount * currentProfile.dustDensity));
+      for (let i = 0; i < activeSteam; i++) {
+        steamPhase[i] = (steamPhase[i] + dt * 0.22) % 1;
+        const p = steamPhase[i];
+        sAttr.setY(i, 1.32 + p * 0.78);
+        sAttr.setX(i, Math.sin(elapsed * 1.6 + i) * 0.03 * (0.5 + p));
+      }
+      sAttr.needsUpdate = true;
     }
-    sAttr.needsUpdate = true;
 
     // Damped drawer slide & capped wardrobe door swing animations (zero clipping!)
     drawerUpperZ = THREE.MathUtils.damp(
@@ -2279,6 +2443,7 @@ export function buildLivingRoom(
   };
 
   livingRoomGroup.userData.hallwayDoorMesh = exitDoorAudioMesh;
+  livingRoomGroup.userData.hallwayDoorAudioAnchor = exitDoorCenterAnchor;
   livingRoomGroup.userData.setFireplaceAudioActive = setFireplaceAudioActive;
   livingRoomGroup.userData.cctvController = {
     playCctvVideo,
@@ -2296,6 +2461,7 @@ export function buildLivingRoom(
     roomGroup,
     livingRoomGroup,
     hallwayDoorMesh: exitDoorAudioMesh,
+    hallwayDoorAudioAnchor: exitDoorCenterAnchor,
     sharedMaterials: {
       floorMat,
       wallMat,
@@ -2318,7 +2484,9 @@ export function buildLivingRoom(
     dustMaterial,
     moonLight,
     tvPosition,
+    tvCharacterMount,
     mirrorFocusPos,
+    mirrorCharacterMount,
     groundHeightAt,
     isOnLivingRugAt,
     toggleDrawer,
@@ -2343,6 +2511,10 @@ export function buildLivingRoom(
     setMenuPreviewDoorOpen,
     isExitDoorClosed,
     setMenuPreviewTVGlow,
+    setCctvHoldStaticAfterEnd,
+    showTvShadowSilhouette,
+    setTvJumpscareLight,
+    triggerTvCrtShutoff,
     updateExitDoor,
     updateLivingRoom,
     disposeExitDoor,

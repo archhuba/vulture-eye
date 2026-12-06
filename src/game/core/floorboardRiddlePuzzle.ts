@@ -888,7 +888,7 @@ export class FloorboardRiddlePuzzle {
 
     this.itemsPlacedAutoCloseTimer = -1;
     if (this.trapdoorController) {
-      this.trapdoorController.setAllOpen(false);
+      this.trapdoorController.setAllOpen(false, true);
     } else {
       for (const b of this.boards) {
         if (!b.isTrap) {
@@ -1161,7 +1161,7 @@ export class FloorboardRiddlePuzzle {
         this.openedLegacySequence = [];
 
         if (this.trapdoorController) {
-          this.trapdoorController.setAllOpen(false);
+          this.trapdoorController.setAllOpen(false, true);
         } else {
           for (const b of this.boards) {
             b.targetOpen = 0;

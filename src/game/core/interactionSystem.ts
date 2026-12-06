@@ -30,6 +30,8 @@ export interface HoverPromptContext {
   hasKitchenKey: boolean;
   isKitchenDoorOpen: boolean;
   kitchenClockSolved: boolean;
+  kitchenRadioHasTape?: boolean;
+  hasCassetteTape?: boolean;
   kitchenCrowbarAvailable: boolean;
   hasCrowbar: boolean;
   kitchenSinkGratePried: boolean;
@@ -38,6 +40,7 @@ export interface HoverPromptContext {
   isStairwellDoorUnlocked: boolean;
   isStairwellDoorOpen: boolean;
   isBedroomDoorOpen: boolean;
+  isKitchenContainerOpen?: (containerId: string) => boolean;
 }
 
 export interface InteractionDispatchContext {
@@ -50,6 +53,7 @@ export interface InteractionDispatchContext {
   zoneManager: ZoneManager;
   inventorySystem: InventorySystem;
   boxUnlocked: boolean;
+  canvasPuzzleSolved: boolean;
   tvTriggered: boolean;
   doorUnlocked: boolean;
   doorWideOpen: boolean;
@@ -66,6 +70,9 @@ export interface InteractionDispatchContext {
   openLockbox: () => void;
   openJigsawPuzzle: () => void;
   openKitchenClock: () => void;
+  onInteractKitchenRadio: () => void;
+  onToggleKitchenContainer: (containerId: string) => void;
+  onCollectMorseGuide: () => void;
   onCollectKitchenCrowbar: () => void;
   onPryKitchenSinkGrate: () => void;
   onCollectStairwellKey: () => void;
@@ -250,6 +257,30 @@ export class InteractionSystem {
               label = kCopy.pryingToolName;
               hint = kCopy.crowbarPickupHint;
             }
+          } else if (propId === 'kitchen_radio') {
+            const kCopy = KITCHEN_STEP2_COPY[ctx.language];
+            label = kCopy.radioTitle;
+            hint = ctx.kitchenRadioHasTape
+              ? kCopy.radioReplayHint
+              : ctx.hasCassetteTape
+                ? kCopy.radioInsertTapeHint
+                : kCopy.radioNoTapeHint;
+          } else if (propId === 'kitchen_drawer') {
+            const kCopy = KITCHEN_STEP2_COPY[ctx.language];
+            const containerId = hitObj.userData.kitchenContainerId as string | undefined;
+            const isOpen = containerId ? Boolean(ctx.isKitchenContainerOpen?.(containerId)) : false;
+            label = kCopy.drawerTitle;
+            hint = isOpen ? kCopy.drawerCloseHint : kCopy.drawerOpenHint;
+          } else if (propId === 'kitchen_cabinet') {
+            const kCopy = KITCHEN_STEP2_COPY[ctx.language];
+            const containerId = hitObj.userData.kitchenContainerId as string | undefined;
+            const isOpen = containerId ? Boolean(ctx.isKitchenContainerOpen?.(containerId)) : false;
+            label = kCopy.cabinetTitle;
+            hint = isOpen ? kCopy.cabinetCloseHint : kCopy.cabinetOpenHint;
+          } else if (propId === 'kitchen_morse_chart') {
+            const kCopy = KITCHEN_STEP2_COPY[ctx.language];
+            label = kCopy.morseNotebookTitle;
+            hint = kCopy.morseGuidePickupHint;
           }
 
           nextProp = {
@@ -300,10 +331,22 @@ export class InteractionSystem {
       propId === 'clue_prescription' ||
       propId === 'brass_oil_can' ||
       propId === 'study_doctor_note' ||
-      propId === 'kitchen_counter_note' ||
-      propId === 'kitchen_morse_chart'
+      propId === 'kitchen_counter_note'
     ) {
       ctx.open3DInspection(propId, false);
+      return;
+    }
+
+    if (propId === 'kitchen_morse_chart') {
+      ctx.onCollectMorseGuide();
+      return;
+    }
+
+    if (propId === 'kitchen_drawer' || propId === 'kitchen_cabinet') {
+      const containerId = this._hoveredObject?.userData.kitchenContainerId;
+      if (typeof containerId === 'string') {
+        ctx.onToggleKitchenContainer(containerId);
+      }
       return;
     }
 
@@ -352,6 +395,11 @@ export class InteractionSystem {
       return;
     }
 
+    if (propId === 'kitchen_radio') {
+      ctx.onInteractKitchenRadio();
+      return;
+    }
+
     if (propId === 'smoked_lens_pickup') {
       ctx.open3DInspection('smoked_lens', false);
       return;
@@ -390,7 +438,18 @@ export class InteractionSystem {
       }
     }
 
-    if (propId === 'hallway_door' && ctx.doorUnlocked) {
+    if (propId === 'hallway_door') {
+      if (!ctx.doorUnlocked) {
+        ctx.audio.playInspectChime();
+        const propCopy = langCopy.props[propId];
+        const msg = !ctx.canvasPuzzleSolved
+          ? ctx.language === 'fa'
+            ? 'چهار مدالیونِ روی تابلوهای دیوار هنوز قفلِ رازِ این در را بسته نگه داشته‌اند — به ترتیب بچرخانیدشان.'
+            : 'Four circular medallions on the surrounding paintings still seal this door — align them in order.'
+          : propCopy.description;
+        ctx.audio.showSubtitle(propCopy.name, msg, 5600);
+        return;
+      }
       if (ctx.hallwaySlamTriggered) {
         ctx.audio.playLockOpen();
         ctx.audio.showSubtitle(

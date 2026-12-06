@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 
-export type OldManPose = 'seated' | 'standing';
+export type OldManPose = 'seated' | 'standing' | 'tv_emerge';
 export interface OldManOptions {
   pose?: OldManPose;
   seatHeight?: number;
@@ -589,11 +589,12 @@ export function createOldManCharacter(options: OldManOptions = {}): OldManContro
   const pelvis = new THREE.Group();
   group.add(pelvis);
 
-  pelvis.add(loftMesh([
+  const pelvisMesh = loftMesh([
     { center: [0, -0.075, 0.005], rx: 0.162, rz: 0.116, profile: (t) => 1 - Math.exp(-Math.sin(t) * Math.sin(t) * 12) * 0.12 },
     { center: [0, -0.02, 0.004], rx: 0.172, rz: 0.125 },
     { center: [0, 0.045, 0.002], rx: 0.168, rz: 0.126 },
-  ], 20, slacksMat));
+  ], 20, slacksMat);
+  pelvis.add(pelvisMesh);
 
   const spine = new THREE.Group();
   spine.position.set(0, 0.04, 0);
@@ -737,7 +738,7 @@ export function createOldManCharacter(options: OldManOptions = {}): OldManContro
       { center: [0, -0.018, 0.028], rx: 0.043, rz: 0.084, profile: (t) => 1 - Math.max(0, Math.cos(t)) * 0.15 },
       { center: [0, 0.020, 0.0], rx: 0.039, rz: 0.045 },
     ], 16, shoeMat));
-    return { hip: limb.rootBone, knee: limb.midBone, ankle: limb.endBone };
+    return { holder, hip: limb.rootBone, knee: limb.midBone, ankle: limb.endBone };
   };
 
   const leftLeg = buildLeg(-1);
@@ -757,7 +758,25 @@ export function createOldManCharacter(options: OldManOptions = {}): OldManContro
 
   function setPose(pose: OldManPose) {
     currentPose = pose;
-    if (pose === 'standing') {
+    const showLowerBody = pose !== 'tv_emerge';
+    pelvisMesh.visible = showLowerBody;
+    leftLeg.holder.visible = showLowerBody;
+    rightLeg.holder.visible = showLowerBody;
+
+    if (pose === 'tv_emerge') {
+      pelvis.position.set(0, 0, 0);
+      baseSpineX = 0.78;
+      spine.rotation.set(baseSpineX, 0, 0);
+      neck.rotation.set(-0.32, 0, 0);
+      baseHeadX = -0.40;
+      head.rotation.set(baseHeadX, 0, 0);
+
+      leftLeg.hip.rotation.set(0, 0, 0); leftLeg.knee.rotation.set(0, 0, 0); leftLeg.ankle.rotation.set(0, 0, 0);
+      rightLeg.hip.rotation.set(0, 0, 0); rightLeg.knee.rotation.set(0, 0, 0); rightLeg.ankle.rotation.set(0, 0, 0);
+      leftArm.shoulder.rotation.set(-2.10, 0.12, 0.18); leftArm.elbow.rotation.set(-0.35, 0, 0); leftArm.wrist.rotation.set(0.16, 0.14, -0.08);
+      rightArm.shoulder.rotation.set(-2.18, -0.12, -0.18); rightArm.elbow.rotation.set(-0.30, 0, 0); rightArm.wrist.rotation.set(0.14, -0.14, 0.08);
+      walkingCane.visible = false;
+    } else if (pose === 'standing') {
       pelvis.position.set(0, 0.815, 0);
       baseSpineX = 0.20;
       spine.rotation.set(baseSpineX, 0, 0);

@@ -63,7 +63,7 @@ export interface FloorboardTrapdoorController {
   crowbarMesh: THREE.Group;
   setPlankOpen: (id: PlankId, open: boolean, silent?: boolean) => void;
   togglePlank: (id: PlankId) => boolean;
-  setAllOpen: (open: boolean) => void;
+  setAllOpen: (open: boolean, silent?: boolean) => void;
   onPointerClick: (raycaster: THREE.Raycaster) => PlankId | null;
   update: (dt: number) => void;
   dispose: () => void;
@@ -729,13 +729,13 @@ export function createFloorboardTrapdoor(
     return next;
   };
 
-  const setAllOpen = (open: boolean) => {
+  const setAllOpen = (open: boolean, silent = false) => {
     let ch = false;
     IDS.forEach((id) => {
       if (planks[id].isOpen !== open) ch = true;
       setPlankOpen(id, open, true);
     });
-    if (ch) playPlankSound(cavityAnchor, open, -110);
+    if (ch && !silent) playPlankSound(cavityAnchor, open, -110);
   };
 
   const onPointerClick = (raycaster: THREE.Raycaster): PlankId | null => {

@@ -16,6 +16,10 @@ import {
   type CheckpointSaveData,
 } from '../game/core/saveManager';
 import { COPY } from '../game/localization';
+import type {
+  GraphicsApplyProgress,
+  ResolvedGraphicsQuality,
+} from '../game/types';
 
 export type GameSettings = SettingsState;
 export const DEFAULT_SETTINGS: SettingsState = DEFAULT_SETTINGS_STATE;
@@ -37,6 +41,8 @@ export interface MainMenuProps {
   showAudioGate: boolean;
   onUnlockAudio: () => void;
   initialSettings?: Partial<SettingsState>;
+  resolvedGraphicsQuality?: ResolvedGraphicsQuality;
+  graphicsApplyProgress?: GraphicsApplyProgress | null;
 }
 
 export const MainMenu: React.FC<MainMenuProps> = ({
@@ -50,6 +56,8 @@ export const MainMenu: React.FC<MainMenuProps> = ({
   showAudioGate,
   onUnlockAudio,
   initialSettings,
+  resolvedGraphicsQuality,
+  graphicsApplyProgress,
 }) => {
   const [settings, setSettings] = useState<SettingsState>({
     ...DEFAULT_SETTINGS_STATE,
@@ -501,6 +509,8 @@ export const MainMenu: React.FC<MainMenuProps> = ({
           value={settings}
           onChange={handleSettingsChange}
           onBack={() => changeView('main')}
+          resolvedGraphicsQuality={resolvedGraphicsQuality}
+          graphicsApplyProgress={graphicsApplyProgress}
         />
       )}
 

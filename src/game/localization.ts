@@ -1,5 +1,12 @@
 import { KITCHEN_STEP2_COPY } from './kitchen/kitchenCopy';
-import type { Inspect3DItemId, Language, LanternMode, PropId } from './types';
+import type {
+  GraphicsQuality,
+  Inspect3DItemId,
+  Language,
+  LanternMode,
+  PropId,
+  ResolvedGraphicsQuality,
+} from './types';
 
 export interface PropCopy {
   name: string;
@@ -130,6 +137,13 @@ export interface LocalizedStrings {
     enterHouse: string;
     clickToEnter: string;
     headphones: string;
+  };
+  graphics: {
+    tiers: Record<GraphicsQuality, string>;
+    resolvedTiers: Record<ResolvedGraphicsQuality, string>;
+    applyingTitle: string;
+    stages: Record<'preparing' | 'resolution' | 'shadows' | 'textures' | 'shaders' | 'done', string>;
+    lowFpsNotice: string;
   };
 }
 
@@ -313,7 +327,7 @@ export const COPY: Record<Language, LocalizedStrings> = {
       },
       hollow_book_collected: {
         speaker: 'راوی',
-        text: 'کتاب میان‌تهی بود! کلیدِ زنگ‌زده‌ی آشپزخانه و یک کتابِ زرشکی با خطوطِ مورسِ خراشیده‌شده درونش پنهان شده بود.',
+        text: 'صفحات این کتاب زرشکی میان‌تهی شده بود... باید درش را باز کنم و ببینم چه چیزهایی درونش پنهان شده است.',
       },
       kitchen_door_unlocked_ready: {
         speaker: 'راوی',
@@ -487,9 +501,19 @@ export const COPY: Record<Language, LocalizedStrings> = {
           '«پیرمردِ خرفت باز زد به سرش، شروع کرد به پرت کردن همه‌چی! ابله کلیدِ راه‌پله رو برداشت پرت کرد افتاد توی چاهِ ظرفشویی...»',
       },
       kitchen_morse_chart: {
-        name: 'جدول ترجمه کد مورس',
-        inspectHint: 'بررسی [E]',
-        description: 'برگه‌ای زردشده کنار رادیو با جدولِ اعداد مورس ۰ تا ۹.',
+        name: 'برگه راهنمای کد مورس',
+        inspectHint: 'برداشتن برگه راهنمای کد مورس [E]',
+        description: 'برگه‌ای کهنه با جدول ترجمه بوق‌های کوتاه و بلند کد مورس (۰ تا ۹).',
+      },
+      kitchen_drawer: {
+        name: 'کشوی آشپزخانه',
+        inspectHint: 'باز کردن کشو [E]',
+        description: 'کشوی چوبیِ کهنه در آشپزخانه.',
+      },
+      kitchen_cabinet: {
+        name: 'کابینت آشپزخانه',
+        inspectHint: 'باز کردن درِ کابینت [E]',
+        description: 'کابینت چوبیِ کهنه در آشپزخانه.',
       },
       kitchen_sink_drain: {
         name: 'چاهِ ظرفشویی زنگ‌زده',
@@ -498,16 +522,20 @@ export const COPY: Record<Language, LocalizedStrings> = {
           'در تاریکیِ زیر توریِ زنگ‌زدهٔ چاه، برقِ «کلید برنجی راه‌پله» دیده می‌شود... اما توری سفت گیر کرده و بدونِ یک ابزارِ اهرم‌مانند دستم به آن نمی‌رسد.',
       },
       kitchen_radio: {
-        name: 'رادیوی قدیمی خاموش',
+        name: 'رادیوی قدیمی روی میز',
         inspectHint: 'بررسی [E]',
-        description:
-          'رادیوی لامپیِ قدیمیِ خاموش با سیمِ پوسیده؛ عقربه‌ی موج‌یاب زیر شیشهٔ غبارگرفته خشک شده است.',
+        description: 'رادیو نوار کاست ندارد؛ درگاه کاست خالی است.',
       },
       kitchen_grandfather_clock: {
         name: 'ساعت ایستاده قدیمی',
         inspectHint: 'بررسی [E]',
         description:
           'ساعتِ چوبیِ قدبلند و عتیقه؛ پاندولِ برنجی‌اش از حرکت ایستاده و عقربه‌ها در سکوت منجمد شده‌اند.',
+      },
+      canvas_puzzle_dial: {
+        name: 'صفحه دایره‌ای تابلو',
+        inspectHint: 'چرخاندن صفحه دایره‌ای (۹۰ درجه) [E / کلیک]',
+        description: 'مدالیونِ چوبیِ مرکز تابلو قابلیت چرخش دارد.',
       },
     },
     inspect3D: {
@@ -544,16 +572,24 @@ export const COPY: Record<Language, LocalizedStrings> = {
         note: 'کلیدِ آهنیِ سنگین و زنگارگرفته‌ای که درون کتاب میان‌تهی پنهان شده بود؛ قفلِ درِ آشپزخانه قدیمی در راهرو را باز می‌کند.',
       },
       crimson_morse_book: {
-        title: 'کتاب زرشکی حکاکی‌شده',
-        note: 'روی جلد چرمیِ زرشکی، ردیفی از نقطه‌ها و خط‌تیره‌های عمیق با شیء تیز خراشیده شده است: « · — — — —   · · — — — ».',
+        title: 'کتاب زرشکی میان‌تهی',
+        note: 'کتاب چرمیِ زرشکی که سنگینیِ غیرعادی و لرزش اشیایی در درونش حس می‌شود. برای باز کردن جلد، روی کتاب کلیک کنید یا دکمه «باز کردن کتاب» را بزنید.',
+      },
+      morse_cassette_tape: {
+        title: 'نوار کاست صوتی',
+        note: 'نوار کاست مغناطیسی قدیمی بدون برچسب که درون کتاب میان‌تهی پنهان شده بود؛ شاید در رادیوضبط آشپزخانه قابل پخش باشد.',
       },
       kitchen_counter_note: {
         title: 'برگه مچاله روی پیشخوان',
         note: '«پیرمردِ خرفت باز زد به سرش، شروع کرد به پرت کردن همه‌چی! ابله کلیدِ راه‌پله رو برداشت پرت کرد افتاد توی چاهِ ظرفشویی...»',
       },
       kitchen_morse_chart: {
-        title: 'جدول ترجمه کد مورس (۰ تا ۹)',
-        note: '۱ = · — — — —   |   ۲ = · · — — —   |   ۳ = · · · — —   |   ۴ = · · · · —   |   ۵ = · · · · ·   |   ۶ = — · · · ·   |   ۷ = — — · · ·   |   ۸ = — — — · ·   |   ۹ = — — — — ·   |   ۰ = — — — — —',
+        title: 'برگه راهنمای کد مورس (۰ تا ۹)',
+        note: 'نقطه ( · ) = بوق کوتاه  ·  خط‌تیره ( — ) = بوق بلند  |  ۰ = —————  |  ۱ = ·————  |  ۲ = ··———  |  ۳ = ···——  |  ۴ = ····—  |  ۵ = ·····  |  ۶ = —····  |  ۷ = ——···  |  ۸ = ———··  |  ۹ = ————·',
+      },
+      morse_code_guide: {
+        title: 'برگه راهنمای کد مورس (۰ تا ۹)',
+        note: 'نقطه ( · ) = بوق کوتاه  ·  خط‌تیره ( — ) = بوق بلند  |  ۰ = —————  |  ۱ = ·————  |  ۲ = ··———  |  ۳ = ···——  |  ۴ = ····—  |  ۵ = ·····  |  ۶ = —····  |  ۷ = ——···  |  ۸ = ———··  |  ۹ = ————·',
       },
     },
     mainMenu: {
@@ -600,6 +636,31 @@ export const COPY: Record<Language, LocalizedStrings> = {
       enterHouse: 'ورود به خانه',
       clickToEnter: 'CLICK TO ENTER',
       headphones: 'Headphones Recommended',
+    },
+    graphics: {
+      tiers: {
+        auto: 'خودکار',
+        potato: 'ضعیف‌ترین',
+        low: 'پایین',
+        medium: 'متوسط',
+        high: 'بالا',
+      },
+      resolvedTiers: {
+        potato: 'ضعیف‌ترین',
+        low: 'پایین',
+        medium: 'متوسط',
+        high: 'بالا',
+      },
+      applyingTitle: 'در حال اعمال تنظیمات گرافیکی...',
+      stages: {
+        preparing: 'آماده‌سازی سطح گرافیک...',
+        resolution: 'تنظیم وضوح تصویر...',
+        shadows: 'پیکربندی نورپردازی و سایه‌ها...',
+        textures: 'به‌روزرسانی کیفیت بافت‌ها و ذرات...',
+        shaders: 'کامپایل تدریجی سایه‌زن‌ها...',
+        done: 'تنظیمات گرافیکی اعمال شد.',
+      },
+      lowFpsNotice: 'افت فریم تشخیص داده شد — می‌توانید گرافیک را از تنظیمات کاهش دهید',
     },
   },
   en: {
@@ -781,7 +842,7 @@ export const COPY: Record<Language, LocalizedStrings> = {
       },
       hollow_book_collected: {
         speaker: 'Narrator',
-        text: 'The book was hollowed out! Inside lay the Rusty Kitchen Key and a strange crimson leather book scratched with dots and dashes.',
+        text: 'The pages of this crimson book have been hollowed out... I should open the cover and see what is hidden inside.',
       },
       kitchen_door_unlocked_ready: {
         speaker: 'Narrator',
@@ -955,9 +1016,19 @@ export const COPY: Record<Language, LocalizedStrings> = {
           '"پیرمردِ خرفت باز زد به سرش، شروع کرد به پرت کردن همه‌چی! ابله کلیدِ راه‌پله رو برداشت پرت کرد افتاد توی چاهِ ظرفشویی..." (The senile old man lost his mind again and threw everything—the fool tossed the stairwell key straight down the sink drain!)',
       },
       kitchen_morse_chart: {
-        name: 'Morse Code Reference Sheet',
-        inspectHint: 'Inspect [E]',
-        description: 'A yellowed chart beside the dead radio listing Morse code digits 0–9.',
+        name: 'Morse Code Cipher Sheet',
+        inspectHint: 'Take Morse Code Cipher Sheet [E]',
+        description: 'A yellowed reference sheet decoding short and long Morse beeps into digits 0–9.',
+      },
+      kitchen_drawer: {
+        name: 'Kitchen Drawer',
+        inspectHint: 'Open Drawer [E]',
+        description: 'An aged wooden kitchen drawer.',
+      },
+      kitchen_cabinet: {
+        name: 'Kitchen Cabinet',
+        inspectHint: 'Open Cabinet [E]',
+        description: 'A creaking wooden kitchen cabinet.',
       },
       kitchen_sink_drain: {
         name: 'Rusted Sink Drain',
@@ -966,16 +1037,20 @@ export const COPY: Record<Language, LocalizedStrings> = {
           'A faint brass glint catches the light beneath the rusted grate—the Brass Stairwell Key (کلید برنجی راه‌پله) is wedged deep inside, unreachable without a prying tool.',
       },
       kitchen_radio: {
-        name: 'Dead Antique Radio',
+        name: 'Antique Table Radio',
         inspectHint: 'Inspect [E]',
-        description:
-          'A dusty Bakelite tube radio with a frayed cord; its tuning dial lies completely dead.',
+        description: 'The radio has no cassette tape inside.',
       },
       kitchen_grandfather_clock: {
         name: 'Antique Grandfather Clock',
         inspectHint: 'Inspect [E]',
         description:
           'A towering carved Persian walnut clock; its brass pendulum hangs motionless and its hands stand frozen.',
+      },
+      canvas_puzzle_dial: {
+        name: 'Painting Medallion Dial',
+        inspectHint: 'Rotate central medallion (90°) [E / Click]',
+        description: 'The circular wooden medallion in the center of the painting turns smoothly.',
       },
     },
     inspect3D: {
@@ -1012,16 +1087,24 @@ export const COPY: Record<Language, LocalizedStrings> = {
         note: 'A heavy corroded iron key hidden inside the hollowed-out volume; it unlocks the Old Kitchen Door in the hallway.',
       },
       crimson_morse_book: {
-        title: 'Engraved Crimson Book',
-        note: 'Deeply scratched into the crimson leather cover are rhythmic dots and dashes: "· — — — —   · · — — —".',
+        title: 'Hollowed Crimson Book',
+        note: 'A heavy crimson leather volume that rattles faintly when tilted. Click the cover or press "Open Book" to look inside its hollowed compartment.',
+      },
+      morse_cassette_tape: {
+        title: 'Audio Cassette Tape',
+        note: 'An unlabeled magnetic cassette tape hidden inside the hollowed book; it looks like it fits an old tabletop radio deck.',
       },
       kitchen_counter_note: {
         title: 'Crumpled Countertop Note',
         note: '"پیرمردِ خرفت باز زد به سرش، شروع کرد به پرت کردن همه‌چی! ابله کلیدِ راه‌پله رو برداشت پرت کرد افتاد توی چاهِ ظرفشویی..." — He threw the Brass Stairwell Key down the sink drain.',
       },
       kitchen_morse_chart: {
-        title: 'Morse Code Reference Sheet (0–9)',
-        note: '1 = · — — — —  |  2 = · · — — —  |  3 = · · · — —  |  4 = · · · · —  |  5 = · · · · ·  |  6 = — · · · ·  |  7 = — — · · ·  |  8 = — — — · ·  |  9 = — — — — ·  |  0 = — — — — —',
+        title: 'Morse Code Cipher Sheet (0–9)',
+        note: 'Dot ( · ) = Short beep  ·  Dash ( — ) = Long beep  |  0 = —————  |  1 = ·————  |  2 = ··———  |  3 = ···——  |  4 = ····—  |  5 = ·····  |  6 = —····  |  7 = ——···  |  8 = ———··  |  9 = ————·',
+      },
+      morse_code_guide: {
+        title: 'Morse Code Cipher Sheet (0–9)',
+        note: 'Dot ( · ) = Short beep  ·  Dash ( — ) = Long beep  |  0 = —————  |  1 = ·————  |  2 = ··———  |  3 = ···——  |  4 = ····—  |  5 = ·····  |  6 = —····  |  7 = ——···  |  8 = ———··  |  9 = ————·',
       },
     },
     mainMenu: {
@@ -1068,6 +1151,31 @@ export const COPY: Record<Language, LocalizedStrings> = {
       enterHouse: 'Enter House',
       clickToEnter: 'CLICK TO ENTER',
       headphones: 'Headphones Recommended',
+    },
+    graphics: {
+      tiers: {
+        auto: 'Auto',
+        potato: 'Potato',
+        low: 'Low',
+        medium: 'Medium',
+        high: 'High',
+      },
+      resolvedTiers: {
+        potato: 'Potato',
+        low: 'Low',
+        medium: 'Medium',
+        high: 'High',
+      },
+      applyingTitle: 'Applying graphics settings...',
+      stages: {
+        preparing: 'Preparing quality tier...',
+        resolution: 'Updating render resolution...',
+        shadows: 'Configuring shadows & lighting...',
+        textures: 'Updating textures & particles...',
+        shaders: 'Compiling shaders asynchronously...',
+        done: 'Graphics settings applied.',
+      },
+      lowFpsNotice: 'Low FPS detected — consider lowering graphics in Settings',
     },
   },
 };
@@ -1136,6 +1244,12 @@ function registerFaToEnPair(fa: string, en: string) {
   registerFaToEnPair(kFa.sinkEmptyDesc, kEn.sinkEmptyDesc);
   registerFaToEnPair(kFa.stairwellKeyName, kEn.stairwellKeyName);
   registerFaToEnPair(kFa.stairwellKeyPickedVo, kEn.stairwellKeyPickedVo);
+  registerFaToEnPair(kFa.radioTitle, kEn.radioTitle);
+  registerFaToEnPair(kFa.radioNoTapeMsg, kEn.radioNoTapeMsg);
+  registerFaToEnPair(kFa.radioInsertedMsg, kEn.radioInsertedMsg);
+  registerFaToEnPair(kFa.radioReplayMsg, kEn.radioReplayMsg);
+  registerFaToEnPair('«کلید زنگ‌زده آشپزخانه» برداشته شد.', 'Collected "Rusty Kitchen Key".');
+  registerFaToEnPair('«نوار کاست صوتی» برداشته شد.', 'Collected "Audio Cassette Tape".');
 
   // Explicit Act 3 / Act 4 / Chess / Floorboard / Non-Euclidean / Hallway spoken lines
   const explicitPairs: ReadonlyArray<readonly [string, string]> = [

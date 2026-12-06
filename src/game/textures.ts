@@ -1,4 +1,9 @@
 import * as THREE from 'three';
+import {
+  getCachedAssetBlobUrl,
+  getPreloadedPuzzleCanvasImage,
+  PUZZLE_CANVAS_IMAGE_URLS,
+} from './core/assetPreloader';
 import { COPY } from './localization';
 import type { Language } from './types';
 
@@ -72,7 +77,7 @@ export interface ProceduralTexturePack {
   dustSpriteTexture: THREE.CanvasTexture;
   steamSpriteTexture: THREE.CanvasTexture;
   crtStaticTexture: THREE.CanvasTexture;
-  updateCrtStatic: (elapsed: number) => void;
+  updateCrtStatic: (elapsed: number, showSilhouette?: boolean, force?: boolean) => void;
   mirrorGlassColor: THREE.CanvasTexture;
   vultureEyeReflection: THREE.CanvasTexture;
   hiddenDoorFa: THREE.CanvasTexture;
@@ -95,6 +100,8 @@ export interface ProceduralTexturePack {
   kitchenCounterNoteColor: THREE.CanvasTexture;
   morseChartColor: THREE.CanvasTexture;
   clockFaceColor: THREE.CanvasTexture;
+  puzzleCanvasTextures: [THREE.Texture, THREE.Texture, THREE.Texture, THREE.Texture];
+  puzzleDialMaskTexture: THREE.CanvasTexture;
   dispose: () => void;
 }
 
@@ -1294,30 +1301,116 @@ export function createProceduralTextures(anisotropy: number): ProceduralTextureP
   rnCtx.lineTo(310, 155);
   rnCtx.stroke();
 
-  // 12. Animated CRT Static Snow CanvasTexture
-  const [crtCanvas, crtCtx] = createCanvas(128, 96);
-  const crtImage = crtCtx.createImageData(128, 96);
+  // 12. Animated CRT Static Snow CanvasTexture (supports eerie dark silhouette + glowing eyes)
+  const CRT_W = 192;
+  const CRT_H = 144;
+  const [crtCanvas, crtCtx] = createCanvas(CRT_W, CRT_H);
+  const crtImage = crtCtx.createImageData(CRT_W, CRT_H);
   const crtStaticTexture = new THREE.CanvasTexture(crtCanvas);
   crtStaticTexture.colorSpace = THREE.SRGBColorSpace;
-  crtStaticTexture.minFilter = THREE.NearestFilter;
-  crtStaticTexture.magFilter = THREE.NearestFilter;
+  crtStaticTexture.minFilter = THREE.LinearFilter;
+  crtStaticTexture.magFilter = THREE.LinearFilter;
+  crtStaticTexture.generateMipmaps = false;
 
   let lastCrtUpdate = -1;
-  const updateCrtStatic = (elapsed: number) => {
-    if (elapsed - lastCrtUpdate < 0.045) return;
+  let lastSilhouetteMode = false;
+  const updateCrtStatic = (elapsed: number, showSilhouette = false, force = false) => {
+    if (!force && showSilhouette === lastSilhouetteMode && elapsed - lastCrtUpdate < 0.042) {
+      return;
+    }
     lastCrtUpdate = elapsed;
+    lastSilhouetteMode = showSilhouette;
 
     const data = crtImage.data;
-    const scanY = Math.floor((elapsed * 32) % 96);
-    for (let y = 0; y < 96; y++) {
-      const scanBoost = Math.abs(y - scanY) < 4 ? 38 : 0;
-      const lineDim = y % 2 === 0 ? 0.85 : 1.0;
-      for (let x = 0; x < 128; x++) {
-        const idx = (y * 128 + x) * 4;
-        const n = Math.floor((Math.random() * 145 + scanBoost) * lineDim);
-        data[idx] = n;
-        data[idx + 1] = Math.min(255, n + 6);
-        data[idx + 2] = Math.min(255, n + 14);
+    const scanY = Math.floor((elapsed * 42) % CRT_H);
+
+    if (!showSilhouette) {
+      for (let y = 0; y < CRT_H; y++) {
+        const scanBoost = Math.abs(y - scanY) < 5 ? 36 : 0;
+        const lineDim = y % 2 === 0 ? 0.86 : 1.0;
+        for (let x = 0; x < CRT_W; x++) {
+          const idx = (y * CRT_W + x) * 4;
+          const n = Math.floor((Math.random() * 145 + scanBoost) * lineDim);
+          data[idx] = n;
+          data[idx + 1] = Math.min(255, n + 6);
+          data[idx + 2] = Math.min(255, n + 14);
+          data[idx + 3] = 255;
+        }
+      }
+      crtCtx.putImageData(crtImage, 0, 0);
+      crtStaticTexture.needsUpdate = true;
+      return;
+    }
+
+    // Heavy static snow + bright horizontal tracking bands + fuzzy dark human silhouette with glowing eyes
+    const cx = 0.49 + Math.sin(elapsed * 1.45) * 0.004;
+    const bar1Y = (elapsed * 0.14 + 0.28) % 1.0;
+    const bar2Y = (elapsed * 0.09 + 0.72) % 1.0;
+    const eyePulse = 0.84 + 0.16 * Math.sin(elapsed * 7.2);
+
+    for (let y = 0; y < CRT_H; y++) {
+      const ny = (y + 0.5) / CRT_H;
+      const dBar1 = Math.abs(ny - bar1Y);
+      const dBar2 = Math.abs(ny - bar2Y);
+      const barBoost =
+        Math.max(0, 1 - dBar1 / 0.065) * 68 + Math.max(0, 1 - dBar2 / 0.045) * 48;
+      const lineDim = y % 2 === 0 ? 0.91 : 1.0;
+      const rowJitter = (Math.sin(ny * 74 + elapsed * 31) * 0.5 + (Math.random() - 0.5)) * 0.006;
+
+      for (let x = 0; x < CRT_W; x++) {
+        const nx = (x + 0.5) / CRT_W;
+        const idx = (y * CRT_W + x) * 4;
+
+        // Rounded CRT bezel vignette
+        const vx = Math.abs(nx - 0.5) * 2.0;
+        const vy = Math.abs(ny - 0.5) * 2.0;
+        const edgeDist = Math.max(vx, vy);
+        const vig = edgeDist > 0.86 ? Math.max(0.18, 1 - (edgeDist - 0.86) * 4.5) : 1.0;
+
+        // Raw monochrome snow background
+        const snowRaw = (88 + Math.random() * 145 + barBoost) * lineDim;
+
+        // Silhouette signed-distance approximation: head + neck + sloping shoulders
+        const sx = nx - cx + rowJitter;
+        const headDx = sx / 0.092;
+        const headDy = (ny - 0.37) / 0.138;
+        const headDist = Math.sqrt(headDx * headDx + headDy * headDy) - 1.0;
+
+        let torsoDist = 1.0;
+        if (ny > 0.44) {
+          const shoulderT = Math.max(0, ny - 0.54);
+          const halfW =
+            ny < 0.545
+              ? 0.046
+              : 0.046 + 0.195 * (1 - Math.exp(-shoulderT * 6.8));
+          torsoDist = (Math.abs(sx) - halfW) * 5.2;
+        }
+        const rawShape = Math.min(headDist, torsoDist);
+        // Fuzzy static-chewed perimeter so the shadow blends organically into the snow
+        const fuzz = (Math.random() - 0.5) * 0.36 + (Math.random() - 0.5) * 0.18;
+        const silMask = Math.min(1, Math.max(0, 1 - (rawShape + fuzz + 0.08) / 0.28));
+
+        // Faint static speckling still leaks inside the dark silhouette
+        const darkBody = 12 + Math.random() * 24 + barBoost * 0.08;
+        let lum = snowRaw * (1 - silMask * 0.93) + darkBody * silMask;
+
+        // Two faint glowing white eyes inside the upper head
+        const leDx = nx - (cx - 0.031);
+        const leDy = (ny - 0.352) * 1.35;
+        const reDx = nx - (cx + 0.031);
+        const reDy = (ny - 0.352) * 1.35;
+        const eyeGlow =
+          Math.exp(-(leDx * leDx + leDy * leDy) / 0.00022) +
+          Math.exp(-(reDx * reDx + reDy * reDy) / 0.00022);
+        if (eyeGlow > 0.01) {
+          const eyeNoise = 0.85 + Math.random() * 0.3;
+          lum += eyeGlow * 215 * eyePulse * eyeNoise;
+        }
+
+        const out = Math.min(255, Math.max(0, Math.floor(lum * vig)));
+        data[idx] = out;
+        data[idx + 1] = Math.min(255, Math.floor(out * 1.01));
+        data[idx + 2] = Math.min(255, Math.floor(out * 1.03));
         data[idx + 3] = 255;
       }
     }
@@ -2086,95 +2179,36 @@ export function createProceduralTextures(anisotropy: number): ProceduralTextureP
     bctx.lineWidth = 8;
     bctx.strokeRect(46, 46, w - 92, h - 92);
 
-    // Deeply scratched Morse code etched directly into the crimson leather:
-    // "· — — — —" (1)  and  "· · — — —" (2) -> standard Morse for 12, NO numbers or clock!
-    const drawScratchedDot = (x: number, y: number, r: number) => {
-      // Exposed pale raw-leather gouge halo
-      cctx.fillStyle = 'rgba(214, 184, 146, 0.36)';
-      cctx.beginPath();
-      cctx.arc(x, y, r + 4.5, 0, Math.PI * 2);
-      cctx.fill();
-      // Scratched core groove
-      cctx.fillStyle = '#dec9ad';
-      cctx.beginPath();
-      cctx.arc(x, y, r, 0, Math.PI * 2);
-      cctx.fill();
-      // Dark inner carve shadow
-      cctx.strokeStyle = '#24080a';
-      cctx.lineWidth = 2.4;
-      cctx.stroke();
+    // Subtle blind-tooled central ornamental diamond medallion (pure vintage binding — NO Morse markings)
+    cctx.strokeStyle = 'rgba(28, 5, 8, 0.62)';
+    cctx.lineWidth = 4.5;
+    cctx.beginPath();
+    cctx.moveTo(w * 0.5, h * 0.34);
+    cctx.lineTo(w * 0.68, h * 0.5);
+    cctx.lineTo(w * 0.5, h * 0.66);
+    cctx.lineTo(w * 0.32, h * 0.5);
+    cctx.closePath();
+    cctx.stroke();
 
-      // Scratch whiskers around puncture
-      cctx.strokeStyle = 'rgba(226, 202, 170, 0.55)';
-      cctx.lineWidth = 1.6;
-      cctx.beginPath();
-      cctx.moveTo(x - r - 6, y - 4);
-      cctx.lineTo(x + r + 5, y + 3);
-      cctx.moveTo(x - 3, y - r - 5);
-      cctx.lineTo(x + 4, y + r + 5);
-      cctx.stroke();
+    cctx.strokeStyle = 'rgba(176, 132, 68, 0.28)';
+    cctx.lineWidth = 2;
+    cctx.beginPath();
+    cctx.moveTo(w * 0.5, h * 0.37);
+    cctx.lineTo(w * 0.64, h * 0.5);
+    cctx.lineTo(w * 0.5, h * 0.63);
+    cctx.lineTo(w * 0.36, h * 0.5);
+    cctx.closePath();
+    cctx.stroke();
 
-      // Deep concave bump depression
-      bctx.fillStyle = '#181818';
-      bctx.beginPath();
-      bctx.arc(x, y, r + 2, 0, Math.PI * 2);
-      bctx.fill();
-    };
-
-    const drawScratchedDash = (x: number, y: number, len: number) => {
-      const half = len * 0.5;
-      // Jagged multi-pass knife-carved leather gouge
-      cctx.lineCap = 'round';
-      cctx.strokeStyle = 'rgba(24, 5, 7, 0.78)';
-      cctx.lineWidth = 17;
-      cctx.beginPath();
-      cctx.moveTo(x - half, y + 2);
-      cctx.lineTo(x + half, y + 1);
-      cctx.stroke();
-
-      cctx.strokeStyle = '#dfc8ab';
-      cctx.lineWidth = 10.5;
-      cctx.beginPath();
-      cctx.moveTo(x - half, y);
-      cctx.lineTo(x - half * 0.25, y - 1.4);
-      cctx.lineTo(x + half * 0.35, y + 1.2);
-      cctx.lineTo(x + half, y - 0.6);
-      cctx.stroke();
-
-      // Scratchy fine chisel streaks
-      cctx.strokeStyle = 'rgba(242, 224, 198, 0.68)';
-      cctx.lineWidth = 2.2;
-      cctx.beginPath();
-      cctx.moveTo(x - half - 5, y - 3);
-      cctx.lineTo(x + half + 6, y - 2);
-      cctx.moveTo(x - half - 3, y + 3.5);
-      cctx.lineTo(x + half + 4, y + 2.5);
-      cctx.stroke();
-
-      bctx.lineCap = 'round';
-      bctx.strokeStyle = '#141414';
-      bctx.lineWidth = 14;
-      bctx.beginPath();
-      bctx.moveTo(x - half, y);
-      bctx.lineTo(x + half, y);
-      bctx.stroke();
-    };
-
-    // Row 1 (upper center): · — — — —   (Morse for 1)
-    const row1Y = 446;
-    drawScratchedDot(172, row1Y, 12);
-    drawScratchedDash(270, row1Y, 66);
-    drawScratchedDash(376, row1Y, 66);
-    drawScratchedDash(482, row1Y, 66);
-    drawScratchedDash(588, row1Y, 66);
-
-    // Row 2 (lower center): · · — — —   (Morse for 2)
-    const row2Y = 576;
-    drawScratchedDot(182, row2Y, 12);
-    drawScratchedDot(252, row2Y, 12);
-    drawScratchedDash(354, row2Y, 66);
-    drawScratchedDash(460, row2Y, 66);
-    drawScratchedDash(566, row2Y, 66);
+    bctx.strokeStyle = '#4a4a4a';
+    bctx.lineWidth = 5;
+    bctx.beginPath();
+    bctx.moveTo(w * 0.5, h * 0.34);
+    bctx.lineTo(w * 0.68, h * 0.5);
+    bctx.lineTo(w * 0.5, h * 0.66);
+    bctx.lineTo(w * 0.32, h * 0.5);
+    bctx.closePath();
+    bctx.stroke();
 
     // Subtle organic wear scratches across leather corners
     cctx.strokeStyle = 'rgba(182, 134, 108, 0.16)';
@@ -2496,9 +2530,10 @@ export function createProceduralTextures(anisotropy: number): ProceduralTextureP
     ctx.lineTo(810, 174);
     ctx.stroke();
 
-    const rows: Array<{ digit: string; persian: string; symbols: Array<'.' | '-'>; highlight?: boolean }> = [
-      { digit: '1', persian: '۱', symbols: ['.', '-', '-', '-', '-'], highlight: true },
-      { digit: '2', persian: '۲', symbols: ['.', '.', '-', '-', '-'], highlight: true },
+    const rows: Array<{ digit: string; persian: string; symbols: Array<'.' | '-'> }> = [
+      { digit: '0', persian: '۰', symbols: ['-', '-', '-', '-', '-'] },
+      { digit: '1', persian: '۱', symbols: ['.', '-', '-', '-', '-'] },
+      { digit: '2', persian: '۲', symbols: ['.', '.', '-', '-', '-'] },
       { digit: '3', persian: '۳', symbols: ['.', '.', '.', '-', '-'] },
       { digit: '4', persian: '۴', symbols: ['.', '.', '.', '.', '-'] },
       { digit: '5', persian: '۵', symbols: ['.', '.', '.', '.', '.'] },
@@ -2506,7 +2541,6 @@ export function createProceduralTextures(anisotropy: number): ProceduralTextureP
       { digit: '7', persian: '۷', symbols: ['-', '-', '.', '.', '.'] },
       { digit: '8', persian: '۸', symbols: ['-', '-', '-', '.', '.'] },
       { digit: '9', persian: '۹', symbols: ['-', '-', '-', '-', '.'] },
-      { digit: '0', persian: '۰', symbols: ['-', '-', '-', '-', '-'] },
     ];
 
     const startY = 232;
@@ -2515,23 +2549,14 @@ export function createProceduralTextures(anisotropy: number): ProceduralTextureP
     rows.forEach((row, idx) => {
       const cy = startY + idx * rowH;
 
-      // Subtle alternating ledger band
+      // Subtle alternating ledger band (uniform ink — no highlighted digits)
       if (idx % 2 === 0) {
         ctx.fillStyle = 'rgba(45, 35, 22, 0.06)';
         ctx.fillRect(72, cy - 34, 752, rowH - 8);
       }
 
-      // Highlight digits 1 and 2 with a weathered crimson-pencil circle/box so players notice them cleanly
-      if (row.highlight) {
-        ctx.fillStyle = 'rgba(148, 36, 28, 0.11)';
-        ctx.fillRect(72, cy - 34, 752, rowH - 8);
-        ctx.strokeStyle = 'rgba(142, 30, 24, 0.82)';
-        ctx.lineWidth = 3.2;
-        ctx.strokeRect(76, cy - 31, 744, rowH - 14);
-      }
-
       // Latin & Persian numerals on left/right
-      ctx.fillStyle = row.highlight ? '#6e1612' : '#1e1610';
+      ctx.fillStyle = '#1e1610';
       ctx.font = 'bold 40px Georgia, serif';
       ctx.textAlign = 'left';
       ctx.fillText(`${row.digit}`, 108, cy + 14);
@@ -2549,7 +2574,7 @@ export function createProceduralTextures(anisotropy: number): ProceduralTextureP
       // Crisp geometric Dots & Dashes across center column
       let curX = 248;
       row.symbols.forEach((sym) => {
-        ctx.fillStyle = row.highlight ? '#5f120e' : '#1b1510';
+        ctx.fillStyle = '#1b1510';
         if (sym === '.') {
           ctx.beginPath();
           ctx.arc(curX + 18, cy, 11.5, 0, Math.PI * 2);
@@ -2562,11 +2587,11 @@ export function createProceduralTextures(anisotropy: number): ProceduralTextureP
       });
     });
 
-    // Footer legend
+    // Footer legend for audio Morse signals
     ctx.fillStyle = '#3c2e20';
     ctx.textAlign = 'center';
     ctx.font = '600 22px Vazirmatn, Tahoma, serif';
-    ctx.fillText('نقطه ( · ) = کوتاه     ·     خط‌تیره ( — ) = بلند', 448, 1044);
+    ctx.fillText('نقطه ( · ) = بوق کوتاه     ·     خط‌تیره ( — ) = بوق بلند', 448, 1044);
 
     // Aged vignette & fold crease
     ctx.strokeStyle = 'rgba(56, 40, 20, 0.25)';
@@ -2687,6 +2712,77 @@ export function createProceduralTextures(anisotropy: number): ProceduralTextureP
   const morseChartColor = buildMorseChartTexture();
   const clockFaceColor = buildClockFaceTexture();
 
+  const buildPuzzleCanvasTexture = (url: string): THREE.Texture => {
+    const preloaded = getPreloadedPuzzleCanvasImage(url);
+    if (preloaded) {
+      const tex = new THREE.Texture(preloaded);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.anisotropy = anisotropy;
+      tex.minFilter = THREE.LinearMipmapLinearFilter;
+      tex.magFilter = THREE.LinearFilter;
+      tex.generateMipmaps = true;
+      tex.needsUpdate = true;
+      return tex;
+    }
+
+    const fallbackCanvas = document.createElement('canvas');
+    fallbackCanvas.width = 64;
+    fallbackCanvas.height = 48;
+    const fCtx = fallbackCanvas.getContext('2d');
+    if (fCtx) {
+      fCtx.fillStyle = '#181410';
+      fCtx.fillRect(0, 0, 64, 48);
+    }
+
+    const tex = new THREE.Texture<TexImageSource>(fallbackCanvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = anisotropy;
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.magFilter = THREE.LinearFilter;
+    tex.generateMipmaps = true;
+
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.decoding = 'async';
+    img.onload = () => {
+      tex.image = img;
+      tex.needsUpdate = true;
+    };
+    img.src = getCachedAssetBlobUrl(url) ?? url;
+    return tex;
+  };
+
+  const puzzleCanvasTextures: [THREE.Texture, THREE.Texture, THREE.Texture, THREE.Texture] = [
+    buildPuzzleCanvasTexture(PUZZLE_CANVAS_IMAGE_URLS[0]),
+    buildPuzzleCanvasTexture(PUZZLE_CANVAS_IMAGE_URLS[1]),
+    buildPuzzleCanvasTexture(PUZZLE_CANVAS_IMAGE_URLS[2]),
+    buildPuzzleCanvasTexture(PUZZLE_CANVAS_IMAGE_URLS[3]),
+  ];
+
+  const buildPuzzleDialMaskTexture = (): THREE.CanvasTexture => {
+    const size = 256;
+    const [maskCanvas, maskCtx] = createCanvas(size, size);
+    maskCtx.fillStyle = '#000000';
+    maskCtx.fillRect(0, 0, size, size);
+    const half = size * 0.5;
+    const grad = maskCtx.createRadialGradient(half, half, half * 0.92, half, half, half * 0.99);
+    grad.addColorStop(0, '#ffffff');
+    grad.addColorStop(0.75, '#e8e8e8');
+    grad.addColorStop(1, '#000000');
+    maskCtx.fillStyle = grad;
+    maskCtx.beginPath();
+    maskCtx.arc(half, half, half, 0, Math.PI * 2);
+    maskCtx.fill();
+    const tex = new THREE.CanvasTexture(maskCanvas);
+    tex.colorSpace = THREE.NoColorSpace;
+    tex.wrapS = THREE.ClampToEdgeWrapping;
+    tex.wrapT = THREE.ClampToEdgeWrapping;
+    tex.needsUpdate = true;
+    return tex;
+  };
+
+  const puzzleDialMaskTexture = buildPuzzleDialMaskTexture();
+
   return {
     woodFloorColor,
     woodFloorBump,
@@ -2740,6 +2836,8 @@ export function createProceduralTextures(anisotropy: number): ProceduralTextureP
     kitchenCounterNoteColor,
     morseChartColor,
     clockFaceColor,
+    puzzleCanvasTextures,
+    puzzleDialMaskTexture,
     dispose: () => {
       woodFloorColor.dispose();
       woodFloorBump.dispose();
@@ -2792,6 +2890,8 @@ export function createProceduralTextures(anisotropy: number): ProceduralTextureP
       kitchenCounterNoteColor.dispose();
       morseChartColor.dispose();
       clockFaceColor.dispose();
+      puzzleCanvasTextures.forEach((t) => t.dispose());
+      puzzleDialMaskTexture.dispose();
     },
   };
 }

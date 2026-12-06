@@ -1,5 +1,7 @@
 import * as THREE from 'three';
+import { GRAPHICS_TIER_PROFILES } from '../core/graphicsQuality';
 import type { ProceduralTexturePack } from '../textures';
+import type { ResolvedGraphicsQuality } from '../types';
 import {
   registerStudyProp,
   type StudyRoomGeometryResult,
@@ -19,6 +21,7 @@ export interface StudyPuzzlesResult {
   triggerBookCollapse: (
     onBookImpact?: (x: number, y: number, z: number, intensity: number) => void,
   ) => void;
+  setGraphicsQuality?: (quality: ResolvedGraphicsQuality) => void;
   update: (
     elapsed: number,
     dt: number,
@@ -403,6 +406,38 @@ export function createStudyPuzzles(
     | undefined;
   let impactSoundsFired = 0;
   let studyDisposed = false;
+  let volumetricEnabled = true;
+  let collapseDustEnabled = true;
+  let activeCollapseDustCount = collapseDustCount;
+  let activeSparkCount = sparkCount;
+
+  const setGraphicsQuality = (quality: ResolvedGraphicsQuality) => {
+    if (studyDisposed) return;
+    const profile = GRAPHICS_TIER_PROFILES[quality];
+    volumetricEnabled = profile.volumetricEnabled;
+    collapseDustEnabled = profile.dustEnabled;
+    activeCollapseDustCount = profile.dustEnabled
+      ? Math.max(1, Math.round(collapseDustCount * profile.dustDensity))
+      : 0;
+    collapseDustGeo.setDrawRange(0, activeCollapseDustCount);
+    if (!collapseDustEnabled) {
+      collapseDustPoints.visible = false;
+    }
+
+    activeSparkCount =
+      quality === 'potato'
+        ? 0
+        : quality === 'low'
+          ? Math.max(1, Math.round(sparkCount * 0.45))
+          : sparkCount;
+    sparkGeo.setDrawRange(0, activeSparkCount);
+    if (activeSparkCount === 0) {
+      sparkPoints.visible = false;
+    }
+
+    bulb1.halo.visible = volumetricEnabled;
+    bulb2.halo.visible = volumetricEnabled && (!bulb2Exploded || (explosionActive && explosionTimer < 0.16));
+  };
 
   const _archiveWorldPos = new THREE.Vector3();
   const _toArchive = new THREE.Vector3();
@@ -436,25 +471,32 @@ export function createStudyPuzzles(
     floorShardsGroup.visible = true;
 
     // Initialize outward/downward spark & shard burst velocities
-    const posAttr = sparkGeo.getAttribute('position') as THREE.BufferAttribute;
-    for (let i = 0; i < sparkCount; i++) {
-      const a = (i / sparkCount) * Math.PI * 2 + (i % 5) * 0.21;
-      const horizSpeed = 0.75 + ((i * 29) % 100) * 0.022;
-      sparkVelX[i] = Math.cos(a) * horizSpeed;
-      sparkVelY[i] = 0.35 + ((i * 53) % 100) * 0.018 - 0.9;
-      sparkVelZ[i] = Math.sin(a) * horizSpeed;
-      posAttr.setXYZ(i, bulb2Pos.x, bulb2Pos.y, bulb2Pos.z);
+    if (activeSparkCount > 0) {
+      const posAttr = sparkGeo.getAttribute('position') as THREE.BufferAttribute;
+      for (let i = 0; i < activeSparkCount; i++) {
+        const a = (i / activeSparkCount) * Math.PI * 2 + (i % 5) * 0.21;
+        const horizSpeed = 0.75 + ((i * 29) % 100) * 0.022;
+        sparkVelX[i] = Math.cos(a) * horizSpeed;
+        sparkVelY[i] = 0.35 + ((i * 53) % 100) * 0.018 - 0.9;
+        sparkVelZ[i] = Math.sin(a) * horizSpeed;
+        posAttr.setXYZ(i, bulb2Pos.x, bulb2Pos.y, bulb2Pos.z);
+      }
+      posAttr.needsUpdate = true;
+      sparkPoints.visible = true;
+      sparkMat.opacity = 1.0;
+    } else {
+      sparkPoints.visible = false;
     }
-    posAttr.needsUpdate = true;
-    sparkPoints.visible = true;
-    sparkMat.opacity = 1.0;
 
     // Blinding brief white-amber electrical arc flash
     bulb2.light.color.setHex(0xfff1d6);
     bulb2.light.intensity = 22.0;
-    bulb2.haloMat.color.setHex(0xffffff);
-    bulb2.haloMat.opacity = 0.95;
-    bulb2.halo.scale.set(1.85, 1.85, 1);
+    bulb2.halo.visible = volumetricEnabled;
+    if (volumetricEnabled) {
+      bulb2.haloMat.color.setHex(0xffffff);
+      bulb2.haloMat.opacity = 0.95;
+      bulb2.halo.scale.set(1.85, 1.85, 1);
+    }
   };
 
   const hideNoteMesh = () => {
@@ -594,25 +636,29 @@ export function createStudyPuzzles(
     }
 
     // Spawn billowing shelf + floor-impact dust particle cloud across the bookshelf corridor
-    const dAttr = collapseDustGeo.getAttribute('position') as THREE.BufferAttribute;
-    for (let i = 0; i < collapseDustCount; i++) {
-      const shelfIdx = i % 4;
-      const baseX = shelfXs[shelfIdx] + (((i * 37) % 100) / 100 - 0.5) * 1.6;
-      const fromTop = i < 72;
-      const startY = fromTop
-        ? FLOOR_Y + 2.35 + ((i * 23) % 100) * 0.006
-        : FLOOR_Y + 0.14 + ((i * 19) % 100) * 0.004;
-      const startZ = fromTop
-        ? MIN_Z + 0.72 + ((i * 43) % 100) * 0.005
-        : MIN_Z + 1.15 + ((i * 59) % 100) * 0.018;
-      dAttr.setXYZ(i, baseX, startY, startZ);
-      dustVelX[i] = (((i * 61) % 100) / 100 - 0.5) * 0.9;
-      dustVelY[i] = fromTop ? -0.35 - ((i * 17) % 100) * 0.004 : 0.45 + ((i * 31) % 100) * 0.006;
-      dustVelZ[i] = 0.65 + ((i * 47) % 100) * 0.011;
+    if (collapseDustEnabled && activeCollapseDustCount > 0) {
+      const dAttr = collapseDustGeo.getAttribute('position') as THREE.BufferAttribute;
+      for (let i = 0; i < activeCollapseDustCount; i++) {
+        const shelfIdx = i % 4;
+        const baseX = shelfXs[shelfIdx] + (((i * 37) % 100) / 100 - 0.5) * 1.6;
+        const fromTop = i < Math.round(activeCollapseDustCount * 0.6);
+        const startY = fromTop
+          ? FLOOR_Y + 2.35 + ((i * 23) % 100) * 0.006
+          : FLOOR_Y + 0.14 + ((i * 19) % 100) * 0.004;
+        const startZ = fromTop
+          ? MIN_Z + 0.72 + ((i * 43) % 100) * 0.005
+          : MIN_Z + 1.15 + ((i * 59) % 100) * 0.018;
+        dAttr.setXYZ(i, baseX, startY, startZ);
+        dustVelX[i] = (((i * 61) % 100) / 100 - 0.5) * 0.9;
+        dustVelY[i] = fromTop ? -0.35 - ((i * 17) % 100) * 0.004 : 0.45 + ((i * 31) % 100) * 0.006;
+        dustVelZ[i] = 0.65 + ((i * 47) % 100) * 0.011;
+      }
+      dAttr.needsUpdate = true;
+      collapseDustPoints.visible = true;
+      collapseDustMat.opacity = 0.42;
+    } else {
+      collapseDustPoints.visible = false;
     }
-    dAttr.needsUpdate = true;
-    collapseDustPoints.visible = true;
-    collapseDustMat.opacity = 0.42;
   };
 
   const isOnStudyRug = (x: number, z: number): boolean => {
@@ -636,7 +682,9 @@ export function createStudyPuzzles(
     const steadyPulse = 0.97 + Math.sin(elapsed * 3.1) * 0.03;
     bulb1.light.intensity = 4.2 * steadyPulse;
     bulb1.glassMat.emissiveIntensity = 1.25 * steadyPulse;
-    bulb1.haloMat.opacity = 0.48 * steadyPulse;
+    if (volumetricEnabled) {
+      bulb1.haloMat.opacity = 0.48 * steadyPulse;
+    }
 
     // Lantern-reactive engraved Vulture emblem glint on Archive Ledger spine (ONLY after Bulb 2 explodes!)
     if (bulb2Exploded && !archiveLedgerCollected) {
@@ -880,9 +928,9 @@ export function createStudyPuzzles(
       }
 
       // Animate billowing dust cloud rising and gently drifting
-      if (collapseDustPoints.visible) {
+      if (collapseDustPoints.visible && activeCollapseDustCount > 0) {
         const dAttr = collapseDustGeo.getAttribute('position') as THREE.BufferAttribute;
-        for (let i = 0; i < collapseDustCount; i++) {
+        for (let i = 0; i < activeCollapseDustCount; i++) {
           dustVelX[i] *= 1 - Math.min(0.9, dt * 1.15);
           dustVelZ[i] *= 1 - Math.min(0.9, dt * 1.15);
           dustVelY[i] = THREE.MathUtils.damp(dustVelY[i], 0.06, 2.2, dt);
@@ -924,7 +972,9 @@ export function createStudyPuzzles(
 
       bulb2.light.intensity = 3.8 * level;
       bulb2.glassMat.emissiveIntensity = 1.3 * level;
-      bulb2.haloMat.opacity = 0.5 * level;
+      if (volumetricEnabled) {
+        bulb2.haloMat.opacity = 0.5 * level;
+      }
       bulb2.filamentMat.color.setRGB(
         Math.min(1, 0.35 + level * 0.65),
         Math.min(1, 0.2 + level * 0.62),
@@ -941,30 +991,34 @@ export function createStudyPuzzles(
         // Intense white-amber arc flash
         const flashT = 1 - explosionTimer / 0.16;
         bulb2.light.intensity = 22.0 * flashT * flashT;
-        bulb2.haloMat.opacity = 0.95 * flashT;
-        bulb2.halo.scale.setScalar(1.85 * (0.6 + 0.4 * flashT));
+        if (volumetricEnabled) {
+          bulb2.haloMat.opacity = 0.95 * flashT;
+          bulb2.halo.scale.setScalar(1.85 * (0.6 + 0.4 * flashT));
+        }
       } else {
         bulb2.light.intensity = 0;
         bulb2.halo.visible = false;
       }
 
       // Animate falling sparks & glass glints with gravity and floor bounce
-      const posAttr = sparkGeo.getAttribute('position') as THREE.BufferAttribute;
-      for (let i = 0; i < sparkCount; i++) {
-        sparkVelY[i] -= 7.8 * dt;
-        const px = posAttr.getX(i) + sparkVelX[i] * dt;
-        let py = posAttr.getY(i) + sparkVelY[i] * dt;
-        const pz = posAttr.getZ(i) + sparkVelZ[i] * dt;
-        if (py < FLOOR_Y + 0.03) {
-          py = FLOOR_Y + 0.03;
-          sparkVelY[i] = Math.abs(sparkVelY[i]) * 0.28;
-          sparkVelX[i] *= 0.62;
-          sparkVelZ[i] *= 0.62;
+      if (sparkPoints.visible && activeSparkCount > 0) {
+        const posAttr = sparkGeo.getAttribute('position') as THREE.BufferAttribute;
+        for (let i = 0; i < activeSparkCount; i++) {
+          sparkVelY[i] -= 7.8 * dt;
+          const px = posAttr.getX(i) + sparkVelX[i] * dt;
+          let py = posAttr.getY(i) + sparkVelY[i] * dt;
+          const pz = posAttr.getZ(i) + sparkVelZ[i] * dt;
+          if (py < FLOOR_Y + 0.03) {
+            py = FLOOR_Y + 0.03;
+            sparkVelY[i] = Math.abs(sparkVelY[i]) * 0.28;
+            sparkVelX[i] *= 0.62;
+            sparkVelZ[i] *= 0.62;
+          }
+          posAttr.setXYZ(i, px, py, pz);
         }
-        posAttr.setXYZ(i, px, py, pz);
+        posAttr.needsUpdate = true;
+        sparkMat.opacity = Math.max(0, 1 - explosionTimer / 1.55);
       }
-      posAttr.needsUpdate = true;
-      sparkMat.opacity = Math.max(0, 1 - explosionTimer / 1.55);
 
       if (explosionTimer >= 1.65) {
         explosionActive = false;
@@ -1035,6 +1089,7 @@ export function createStudyPuzzles(
     collectHollowBook,
     pullWrongBook,
     triggerBookCollapse,
+    setGraphicsQuality,
     update,
     dispose,
   };

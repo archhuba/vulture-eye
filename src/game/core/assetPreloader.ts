@@ -11,6 +11,13 @@ export const SHORT_AUDIO_BYTE_LIMIT = 400 * 1024; // 400 KB threshold for upfron
 
 export const MIRROR_ENDING_REFLECTION_URL = '/images/mirror_ending_reflection.png';
 
+export const PUZZLE_CANVAS_IMAGE_URLS = [
+  '/images/canvas_1.webp',
+  '/images/canvas_2.webp',
+  '/images/canvas_3.webp',
+  '/images/canvas_4.webp',
+] as const;
+
 export const MIRROR_ENDING_REFLECTION_URLS = [
   MIRROR_ENDING_REFLECTION_URL,
 ] as const;
@@ -27,11 +34,15 @@ export interface PreloadAssetEntry {
  * public/video, public/assets/aistudio, public/audio, and public/audio/voice/*.
  */
 export const FULL_ASSET_MANIFEST: readonly PreloadAssetEntry[] = [
-  // Mirror reflection texture
+  // Mirror reflection texture & Act 1 4-canvas rotation puzzle artwork
   { url: '/images/mirror_ending_reflection.png', expectedBytes: 3_330_995, category: 'image' },
+  { url: '/images/canvas_1.webp', expectedBytes: 209_824, category: 'image' },
+  { url: '/images/canvas_2.webp', expectedBytes: 227_322, category: 'image' },
+  { url: '/images/canvas_3.webp', expectedBytes: 234_288, category: 'image' },
+  { url: '/images/canvas_4.webp', expectedBytes: 258_538, category: 'image' },
 
   // Video assets
-  { url: '/video/old_man_cctv.mp4', expectedBytes: 2_978_553, category: 'video' },
+  { url: '/video/old_man_cctv.mp4', expectedBytes: 1_142_610, category: 'video' },
 
   // AI Studio audio fallbacks
   { url: '/assets/aistudio/ending_theme_7a4d6c1f.mp3', expectedBytes: 3_276_799, category: 'audio' },
@@ -40,37 +51,43 @@ export const FULL_ASSET_MANIFEST: readonly PreloadAssetEntry[] = [
   { url: '/assets/aistudio/return_to_start_c0ac1673.mp3', expectedBytes: 699_663, category: 'audio' },
 
   // Public /audio/ SFX, ambient & music tracks
-  { url: '/audio/act1_ambient.mp3', expectedBytes: 2_210_167, category: 'audio' },
-  { url: '/audio/after_old_man_death.mp3', expectedBytes: 6_802_284, category: 'audio' },
+  { url: '/audio/act1_ambient.mp3', expectedBytes: 1_105_128, category: 'audio' },
+  { url: '/audio/after_old_man_death.mp3', expectedBytes: 2_720_958, category: 'audio' },
   { url: '/audio/bulb_shatter.mp3', expectedBytes: 47_520, category: 'audio' },
   { url: '/audio/cabinet_slam.mp3', expectedBytes: 10_000, category: 'audio' },
-  { url: '/audio/clock_bell.mp3', expectedBytes: 736_443, category: 'audio' },
-  { url: '/audio/credits_theme.mp3', expectedBytes: 2_196_374, category: 'audio' },
+  { url: '/audio/clock_bell.mp3', expectedBytes: 276_211, category: 'audio' },
+  { url: '/audio/credits_theme.mp3', expectedBytes: 878_594, category: 'audio' },
   { url: '/audio/door_close.mp3', expectedBytes: 45_974, category: 'audio' },
   { url: '/audio/door_open_1.mp3', expectedBytes: 34_271, category: 'audio' },
   { url: '/audio/door_open_2.mp3', expectedBytes: 36_779, category: 'audio' },
   { url: '/audio/door_slam_lock.mp3', expectedBytes: 17_181, category: 'audio' },
   { url: '/audio/door_sound-1.mp3', expectedBytes: 34_271, category: 'audio' },
   { url: '/audio/door_sound.mp3', expectedBytes: 34_271, category: 'audio' },
-  { url: '/audio/ending2_theme.mp3', expectedBytes: 1_111_770, category: 'audio' },
-  { url: '/audio/ending_theme.mp3', expectedBytes: 3_276_799, category: 'audio' },
-  { url: '/audio/fireplace_crackle.mp3', expectedBytes: 551_424, category: 'audio' },
+  { url: '/audio/ending2_theme.mp3', expectedBytes: 1_110_979, category: 'audio' },
+  { url: '/audio/ending_theme.mp3', expectedBytes: 1_638_444, category: 'audio' },
+  { url: '/audio/fireplace_crackle.mp3', expectedBytes: 207_561, category: 'audio' },
   { url: '/audio/footstep_wood_heavy.mp3', expectedBytes: 287_555, category: 'audio' },
   { url: '/audio/footstep_wood_normal.mp3', expectedBytes: 493_190, category: 'audio' },
-  { url: '/audio/fridge_hum.mp3', expectedBytes: 1_122_219, category: 'audio' },
-  { url: '/audio/hallway_ambient.mp3', expectedBytes: 2_109_857, category: 'audio' },
+  { url: '/audio/fridge_hum.mp3', expectedBytes: 336_711, category: 'audio' },
+  { url: '/audio/hallway_ambient.mp3', expectedBytes: 1_054_973, category: 'audio' },
   { url: '/audio/jumpscare_impact.mp3', expectedBytes: 219_009, category: 'audio' },
   { url: '/audio/key_pry_pipe.mp3', expectedBytes: 111_168, category: 'audio' },
   { url: '/audio/kitchen_clock.mp3', expectedBytes: 736_443, category: 'audio' },
   { url: '/audio/library_books_fall.mp3', expectedBytes: 91_114, category: 'audio' },
   { url: '/audio/living_illusion_theme.mp3', expectedBytes: 699_663, category: 'audio' },
-  { url: '/audio/lobby_theme.mp3', expectedBytes: 2_062_209, category: 'audio' },
-  { url: '/audio/mental_attack.mp3', expectedBytes: 580_962, category: 'audio' },
+  { url: '/audio/lobby_theme.mp3', expectedBytes: 1_031_149, category: 'audio' },
+  { url: '/audio/mental_attack.mp3', expectedBytes: 0, category: 'audio', optional: true },
   { url: '/audio/mirror_jumpscare.mp3', expectedBytes: 71_520, category: 'audio' },
-  { url: '/audio/oldman_window_rain.mp3', expectedBytes: 3_521_723, category: 'audio' },
-  { url: '/audio/study_ambient.mp3', expectedBytes: 2_562_088, category: 'audio' },
-  { url: '/audio/tv_static.mp3', expectedBytes: 433_920, category: 'audio' },
+  { url: '/audio/morse_0930.mp3', expectedBytes: 239_535, category: 'audio' },
+  { url: '/audio/oldman_window_rain.mp3', expectedBytes: 1_320_691, category: 'audio' },
+  { url: '/audio/puzzle_solved.mp3', expectedBytes: 121_581, category: 'audio' },
+  { url: '/audio/stone_dial_grind.mp3', expectedBytes: 180_916, category: 'audio' },
+  { url: '/audio/study_ambient.mp3', expectedBytes: 768_671, category: 'audio' },
+  { url: '/audio/tv_jumpscare.mp3', expectedBytes: 30_799, category: 'audio' },
+  { url: '/audio/tv_static.mp3', expectedBytes: 327_620, category: 'audio' },
   { url: '/audio/water_drip.mp3', expectedBytes: 14_209, category: 'audio' },
+  { url: '/audio/floorboard_open.mp3', expectedBytes: 25_389, category: 'audio' },
+  { url: '/audio/floorboard_break.mp3', expectedBytes: 13_293, category: 'audio' },
   { url: '/audio/floorboard_plank.mp3', expectedBytes: 0, category: 'audio', optional: true },
 
   // Voice Dialogue - Mother (/audio/voice/mom/)
@@ -98,7 +115,7 @@ export const FULL_ASSET_MANIFEST: readonly PreloadAssetEntry[] = [
 
   // Voice Dialogue - Police Officer (/audio/voice/officer/)
   { url: '/audio/voice/officer/officer_act3_door_knock.mp3', expectedBytes: 181_334, category: 'voice' },
-  { url: '/audio/voice/officer/officer_act4_whisper.mp3', expectedBytes: 228_950, category: 'voice' },
+  { url: '/audio/voice/officer/officer_act4_whisper.mp3', expectedBytes: 123_675, category: 'voice' },
 
   // Voice Dialogue - Old Man (/audio/voice/old_man/)
   { url: '/audio/voice/old_man/old_man_bed_creak.mp3', expectedBytes: 185_174, category: 'voice' },
@@ -136,6 +153,10 @@ const inFlightDownloads = new Map<string, Promise<Blob | null>>();
 let preloadedMirrorEndingImage: HTMLImageElement | null = null;
 let mirrorPreloadPromise: Promise<HTMLImageElement | null> | null = null;
 const mirrorReadyListeners = new Set<(img: HTMLImageElement) => void>();
+
+// Act 1 4-canvas puzzle artwork singletons
+const preloadedPuzzleCanvasImages = new Map<string, HTMLImageElement>();
+let puzzleCanvasPreloadPromise: Promise<void> | null = null;
 
 // Rolling 3-second throughput window
 interface ThroughputSample {
@@ -305,21 +326,28 @@ function computeRollingSpeedKBps(nowMs: number): { speedKBps: number; isSlow: bo
   };
 }
 
-function emitPreloadSnapshot(partial?: Partial<AssetPreloadSnapshot>): void {
+function emitPreloadSnapshot(
+  partial?: Partial<AssetPreloadSnapshot>,
+  allowPreFlightReset = false,
+): void {
   const nowMs = performance.now();
   const { speedKBps, isSlow } = computeRollingSpeedKBps(nowMs);
 
-  const nextTotal = partial?.totalBytes ?? currentSnapshot.totalBytes;
+  const requestedTotal = partial?.totalBytes ?? currentSnapshot.totalBytes;
+  const nextTotal = allowPreFlightReset
+    ? Math.max(1, requestedTotal)
+    : Math.max(currentSnapshot.totalBytes, requestedTotal);
+  const rawDownloaded = partial?.downloadedBytes ?? currentSnapshot.downloadedBytes;
   const nextDownloaded = Math.min(
     nextTotal,
-    partial?.downloadedBytes ?? currentSnapshot.downloadedBytes,
+    Math.max(currentSnapshot.downloadedBytes, rawDownloaded),
   );
   const nextDone = partial?.done ?? currentSnapshot.done;
   const rawPercent =
     nextTotal > 0 ? (nextDownloaded / nextTotal) * 100 : 0;
   const percent = nextDone
     ? 100
-    : Math.min(99, Math.max(0, Math.floor(rawPercent)));
+    : Math.min(99, Math.max(currentSnapshot.percent, Math.floor(rawPercent)));
 
   currentSnapshot = {
     downloadedBytes: nextDone ? nextTotal : nextDownloaded,
@@ -417,29 +445,86 @@ export function isAssetKnownMissing(url: string): boolean {
   return missingAssetUrls.has(normalizeAssetPath(url));
 }
 
+async function resolvePreFlightAssetSizes(): Promise<number[]> {
+  const resolved = FULL_ASSET_MANIFEST.map((entry) => entry.expectedBytes);
+  const indices = FULL_ASSET_MANIFEST.map((_, idx) => idx);
+  const concurrency = 12;
+
+  const runProbeWorker = async () => {
+    while (indices.length > 0) {
+      const idx = indices.shift();
+      if (idx === undefined) break;
+      const entry = FULL_ASSET_MANIFEST[idx];
+      const path = normalizeAssetPath(entry.url);
+
+      const existing = cachedBlobs.get(path);
+      if (existing) {
+        resolved[idx] = existing.size;
+        continue;
+      }
+
+      const controller =
+        typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timeoutId =
+        controller && typeof window !== 'undefined'
+          ? window.setTimeout(() => controller.abort(), 1500)
+          : null;
+
+      try {
+        const res = await nativeFetch(path, {
+          method: 'HEAD',
+          signal: controller?.signal,
+        });
+        const contentType = res.headers.get('content-type') ?? '';
+        if (!res.ok || contentType.includes('text/html')) {
+          resolved[idx] = 0;
+          continue;
+        }
+        const lenHeader = res.headers.get('content-length');
+        const parsedLen = lenHeader ? parseInt(lenHeader, 10) : NaN;
+        if (Number.isFinite(parsedLen) && parsedLen > 0) {
+          resolved[idx] = parsedLen;
+        }
+      } catch {
+        // Keep manifest expectedBytes fallback when HEAD is unsupported or times out
+      } finally {
+        if (timeoutId !== null && typeof window !== 'undefined') {
+          window.clearTimeout(timeoutId);
+        }
+      }
+    }
+  };
+
+  const probeWorkers: Promise<void>[] = [];
+  for (let i = 0; i < concurrency; i++) {
+    probeWorkers.push(runProbeWorker());
+  }
+  await Promise.all(probeWorkers);
+  return resolved;
+}
+
 async function streamDownloadSingleAsset(
   entry: PreloadAssetEntry,
+  initialExpectedBytes: number,
   onChunkBytes: (deltaBytes: number) => void,
-  onAdjustExpectedBytes: (deltaExpected: number) => void,
+  onMeasuredEntryBytes: (measuredBytes: number) => void,
   cacheStorage: Cache | null,
 ): Promise<Blob | null> {
   const path = normalizeAssetPath(entry.url);
   const existing = cachedBlobs.get(path);
   if (existing) {
+    onMeasuredEntryBytes(existing.size);
     return existing;
   }
 
   const downloadTask = (async (): Promise<Blob | null> => {
-    let accountedBytes = 0;
-    let targetExpected = entry.expectedBytes;
+    let targetExpected = initialExpectedBytes;
 
     try {
       const response = await nativeFetch(path);
       if (!response.ok) {
         missingAssetUrls.add(path);
-        if (targetExpected > 0) {
-          onAdjustExpectedBytes(-targetExpected);
-        }
+        onMeasuredEntryBytes(0);
         return null;
       }
 
@@ -447,17 +532,15 @@ async function streamDownloadSingleAsset(
       // Vite SPA fallback returns index.html (text/html) for nonexistent optional files
       if (contentType.includes('text/html')) {
         missingAssetUrls.add(path);
-        if (targetExpected > 0) {
-          onAdjustExpectedBytes(-targetExpected);
-        }
+        onMeasuredEntryBytes(0);
         return null;
       }
 
       const contentLengthHeader = response.headers.get('content-length');
       const headerBytes = contentLengthHeader ? parseInt(contentLengthHeader, 10) : NaN;
       if (Number.isFinite(headerBytes) && headerBytes > 0 && headerBytes !== targetExpected) {
-        onAdjustExpectedBytes(headerBytes - targetExpected);
         targetExpected = headerBytes;
+        onMeasuredEntryBytes(headerBytes);
       }
 
       const mimeType = contentType.split(';')[0].trim() || getMimeTypeForUrl(path);
@@ -474,7 +557,6 @@ async function streamDownloadSingleAsset(
           if (value && value.byteLength > 0) {
             chunks.push(value);
             receivedLength += value.byteLength;
-            accountedBytes += value.byteLength;
             onChunkBytes(value.byteLength);
           }
         }
@@ -488,13 +570,12 @@ async function streamDownloadSingleAsset(
       } else {
         const ab = await response.arrayBuffer();
         combinedBytes = new Uint8Array(ab);
-        accountedBytes = combinedBytes.byteLength;
-        onChunkBytes(accountedBytes);
+        onChunkBytes(combinedBytes.byteLength);
       }
 
-      // Reconcile any difference between expected manifest size and actual stream length
+      // Reconcile actual stream length against tracked entry total
       if (combinedBytes.byteLength !== targetExpected) {
-        onAdjustExpectedBytes(combinedBytes.byteLength - targetExpected);
+        onMeasuredEntryBytes(combinedBytes.byteLength);
       }
 
       const blob = new Blob([combinedBytes.buffer as ArrayBuffer], { type: mimeType });
@@ -522,10 +603,7 @@ async function streamDownloadSingleAsset(
       return blob;
     } catch {
       missingAssetUrls.add(path);
-      const unreceived = targetExpected - accountedBytes;
-      if (unreceived !== 0) {
-        onAdjustExpectedBytes(-unreceived);
-      }
+      onMeasuredEntryBytes(0);
       return null;
     } finally {
       inFlightDownloads.delete(path);
@@ -538,8 +616,9 @@ async function streamDownloadSingleAsset(
 
 /**
  * Starts (or returns the active singleton promise for) the 100% full-asset initial preload.
- * Streams every file via `fetch()` + `ReadableStream`, tracks exact byte progress and rolling
- * 3-second download throughput, and decodes short `< 400KB` SFX/voice buffers before completing.
+ * Resolves exact pre-flight Content-Length sizes up front, streams every file via
+ * `fetch()` + `ReadableStream`, tracks monotonic byte progress and rolling 3-second
+ * download throughput, and decodes short `< 400KB` SFX/voice buffers before completing.
  */
 export function startFullAssetPreload(): Promise<AssetPreloadSnapshot> {
   installAssetFetchInterceptor();
@@ -549,24 +628,41 @@ export function startFullAssetPreload(): Promise<AssetPreloadSnapshot> {
   }
 
   preloadStartedAtMs = performance.now();
-  let runningDownloadedBytes = 0;
-  let runningTotalBytes = INITIAL_TOTAL_BYTES;
-  let completedCount = 0;
-
-  if (typeof window !== 'undefined' && rollingMonitorInterval === null) {
-    rollingMonitorInterval = window.setInterval(() => {
-      if (currentSnapshot.done) {
-        if (rollingMonitorInterval !== null) {
-          window.clearInterval(rollingMonitorInterval);
-          rollingMonitorInterval = null;
-        }
-        return;
-      }
-      emitPreloadSnapshot();
-    }, 250);
-  }
 
   fullPreloadPromise = (async (): Promise<AssetPreloadSnapshot> => {
+    const preFlightSizes = await resolvePreFlightAssetSizes();
+    const entryMeasuredBytes = [...preFlightSizes];
+    const preFlightTotal = Math.max(
+      1,
+      entryMeasuredBytes.reduce((sum, bytes) => sum + bytes, 0),
+    );
+
+    let runningDownloadedBytes = 0;
+    let runningTotalBytes = preFlightTotal;
+    let completedCount = 0;
+
+    preloadStartedAtMs = performance.now();
+    emitPreloadSnapshot(
+      {
+        downloadedBytes: 0,
+        totalBytes: runningTotalBytes,
+      },
+      true,
+    );
+
+    if (typeof window !== 'undefined' && rollingMonitorInterval === null) {
+      rollingMonitorInterval = window.setInterval(() => {
+        if (currentSnapshot.done) {
+          if (rollingMonitorInterval !== null) {
+            window.clearInterval(rollingMonitorInterval);
+            rollingMonitorInterval = null;
+          }
+          return;
+        }
+        emitPreloadSnapshot();
+      }, 250);
+    }
+
     let cacheStorage: Cache | null = null;
     if (typeof window !== 'undefined' && 'caches' in window) {
       try {
@@ -580,37 +676,50 @@ export function startFullAssetPreload(): Promise<AssetPreloadSnapshot> {
       const nowMs = performance.now();
       runningDownloadedBytes += deltaBytes;
       throughputWindow.push({ timestampMs: nowMs, bytes: deltaBytes });
+      const clampedDownloaded = Math.min(runningTotalBytes, runningDownloadedBytes);
       emitPreloadSnapshot({
-        downloadedBytes: runningDownloadedBytes,
+        downloadedBytes: clampedDownloaded,
         totalBytes: runningTotalBytes,
       });
     };
 
-    const onAdjustExpectedBytes = (deltaExpected: number) => {
-      runningTotalBytes = Math.max(runningDownloadedBytes, runningTotalBytes + deltaExpected);
+    const updateMeasuredEntryBytes = (index: number, measuredBytes: number) => {
+      entryMeasuredBytes[index] = Math.max(0, measuredBytes);
+      let newlyMeasuredTotal = 0;
+      for (let i = 0; i < entryMeasuredBytes.length; i++) {
+        newlyMeasuredTotal += entryMeasuredBytes[i];
+      }
+      // Enforce monotonic totalBytes so the displayed MB total never shrinks mid-load
+      runningTotalBytes = Math.max(
+        runningTotalBytes,
+        runningDownloadedBytes,
+        newlyMeasuredTotal,
+      );
       emitPreloadSnapshot({
-        downloadedBytes: runningDownloadedBytes,
+        downloadedBytes: Math.min(runningTotalBytes, runningDownloadedBytes),
         totalBytes: runningTotalBytes,
       });
     };
 
     // Concurrent worker pool (4 parallel streams) for smooth byte-level progress
-    const queue = [...FULL_ASSET_MANIFEST];
+    const queue = FULL_ASSET_MANIFEST.map((entry, index) => ({ entry, index }));
     const concurrency = 4;
 
     const runWorker = async () => {
       while (queue.length > 0) {
-        const nextEntry = queue.shift();
-        if (!nextEntry) break;
+        const nextItem = queue.shift();
+        if (!nextItem) break;
+        const { entry, index } = nextItem;
         await streamDownloadSingleAsset(
-          nextEntry,
+          entry,
+          preFlightSizes[index],
           onChunkBytes,
-          onAdjustExpectedBytes,
+          (measuredBytes) => updateMeasuredEntryBytes(index, measuredBytes),
           cacheStorage,
         );
         completedCount += 1;
         emitPreloadSnapshot({
-          downloadedBytes: runningDownloadedBytes,
+          downloadedBytes: Math.min(runningTotalBytes, runningDownloadedBytes),
           totalBytes: runningTotalBytes,
           completedFiles: completedCount,
         });
@@ -623,8 +732,11 @@ export function startFullAssetPreload(): Promise<AssetPreloadSnapshot> {
     }
     await Promise.all(workers);
 
-    // Prepare the Mirror Ending Reflection HTMLImageElement from its cached Blob URL
-    await preloadMirrorEndingReflectionImage();
+    // Prepare the Mirror Ending Reflection & Act 1 4-canvas HTMLImageElements from cached Blob URLs
+    await Promise.all([
+      preloadMirrorEndingReflectionImage(),
+      preloadPuzzleCanvasImages(),
+    ]);
 
     // Run registered post-download tasks (e.g. upfront decoding of < 400KB SFX and voice lines)
     for (const task of completionCallbacks) {
@@ -730,4 +842,35 @@ export function onMirrorEndingImageReady(callback: (img: HTMLImageElement) => vo
   return () => {
     mirrorReadyListeners.delete(callback);
   };
+}
+
+export function preloadPuzzleCanvasImages(): Promise<void> {
+  if (puzzleCanvasPreloadPromise) {
+    return puzzleCanvasPreloadPromise;
+  }
+
+  puzzleCanvasPreloadPromise = Promise.all(
+    PUZZLE_CANVAS_IMAGE_URLS.map(async (url) => {
+      if (preloadedPuzzleCanvasImages.has(url)) return;
+      const blobUrl = getCachedAssetBlobUrl(url);
+      const targetSrc = blobUrl ?? url;
+      const loaded = await loadImageElement(targetSrc);
+      if (loaded) {
+        if (typeof loaded.decode === 'function') {
+          try {
+            await loaded.decode();
+          } catch {
+            // Ignore decode error if onload succeeded
+          }
+        }
+        preloadedPuzzleCanvasImages.set(url, loaded);
+      }
+    }),
+  ).then(() => undefined);
+
+  return puzzleCanvasPreloadPromise;
+}
+
+export function getPreloadedPuzzleCanvasImage(url: string): HTMLImageElement | null {
+  return preloadedPuzzleCanvasImages.get(url) ?? null;
 }

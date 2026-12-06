@@ -59,6 +59,7 @@ interface GameHUDProps {
   onOpenInventoryItem: (id: Inspect3DItemId) => void;
   onDropInventoryItem: (id: Inspect3DItemId) => void;
   onTakeInspected: () => void;
+  onOpenCrimsonBook: () => void;
   onCloseInspection: () => void;
   onRotateInspection: (dx: number, dy: number) => void;
   onCycleLantern: () => void;
@@ -89,6 +90,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   onOpenInventoryItem,
   onDropInventoryItem,
   onTakeInspected,
+  onOpenCrimsonBook,
   onCloseInspection,
   onRotateInspection,
   onCycleLantern,
@@ -301,6 +303,11 @@ export const GameHUD: React.FC<GameHUDProps> = ({
     }
   };
 
+  const resolvedTier =
+    hud.resolvedGraphicsQuality ??
+    (settings.graphicsQuality === 'auto' ? 'medium' : settings.graphicsQuality);
+  const showFilmGrain = resolvedTier !== 'potato' && resolvedTier !== 'low';
+
   return (
     <div
       dir={isRtl ? 'rtl' : 'ltr'}
@@ -319,17 +326,19 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         }}
       />
 
-      {/* Subtle animated 35mm film grain overlay (compositor-friendly, zero backdrop-filter) */}
-      <div
-        aria-hidden="true"
-        className="horror-film-grain pointer-events-none fixed -inset-8 opacity-[0.042] mix-blend-screen"
-        style={{
-          backgroundImage:
-            "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.88' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)' opacity='0.85'/%3E%3C/svg%3E\")",
-          backgroundRepeat: 'repeat',
-          backgroundSize: '140px 140px',
-        }}
-      />
+      {/* Subtle animated 35mm film grain overlay (disabled on Potato & Low tiers for performance) */}
+      {showFilmGrain && (
+        <div
+          aria-hidden="true"
+          className="horror-film-grain pointer-events-none fixed -inset-8 opacity-[0.042] mix-blend-screen"
+          style={{
+            backgroundImage:
+              "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.88' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)' opacity='0.85'/%3E%3C/svg%3E\")",
+            backgroundRepeat: 'repeat',
+            backgroundSize: '140px 140px',
+          }}
+        />
+      )}
 
       {/* Mobile touch-look surface */}
       {hud.phase === 'playing' && hud.isTouchDevice && !hud.inventoryOpen && (
@@ -353,6 +362,19 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         >
           <Eye className="h-3.5 w-3.5 animate-pulse text-[#E8A246]" />
           <span>{lang === 'fa' ? 'در حال ذخیره‌سازی...' : 'Saving...'}</span>
+        </div>
+      )}
+
+      {/* Subtle Low-FPS Corner Toast (non-intrusive, shown at most once per session) */}
+      {hud.lowFpsNotice && hud.phase === 'playing' && (
+        <div
+          role="status"
+          aria-live="polite"
+          className={`pointer-events-none fixed top-14 z-30 max-w-[300px] border border-[#E8A246]/28 bg-[#080B10]/90 px-3.5 py-2 text-[11px] leading-relaxed text-[#E2D9C8] shadow-lg transition-opacity duration-300 [@media(max-height:500px)]:top-10 [@media(max-height:500px)]:max-w-[240px] [@media(max-height:500px)]:px-2.5 [@media(max-height:500px)]:py-1.5 [@media(max-height:500px)]:text-[10px] ${
+            isRtl ? 'left-5 [@media(max-height:500px)]:left-3' : 'right-5 [@media(max-height:500px)]:right-3'
+          }`}
+        >
+          {copy.graphics.lowFpsNotice}
         </div>
       )}
 
@@ -620,6 +642,16 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               </p>
             </div>
             <div className="mt-4 flex shrink-0 items-center justify-end gap-2.5 [@media(max-height:520px)]:mt-0 [@media(max-height:500px)]:gap-2">
+              {hud.activeInspection.itemId === 'crimson_morse_book' &&
+                !hud.activeInspection.bookOpen && (
+                  <button
+                    type="button"
+                    onClick={onOpenCrimsonBook}
+                    className="cursor-pointer whitespace-nowrap bg-[#E8A246] px-5 py-2 text-xs font-semibold text-[#090C11] hover:bg-[#F2B35E] [@media(max-height:520px)]:px-3 [@media(max-height:520px)]:py-1 [@media(max-height:500px)]:px-2.5 [@media(max-height:500px)]:text-[11px]"
+                  >
+                    {lang === 'fa' ? 'باز کردن کتاب' : 'Open Book'}
+                  </button>
+                )}
               {hud.activeInspection.canCollect && (
                 <button
                   type="button"
@@ -1035,6 +1067,8 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             onChange={handlePauseSettingsChange}
             onBack={onResume}
             onQuitToMainMenu={onReturnToMainMenu}
+            resolvedGraphicsQuality={hud.resolvedGraphicsQuality}
+            graphicsApplyProgress={hud.graphicsApplyProgress ?? null}
           />
         </div>
       )}
@@ -1046,6 +1080,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         endingFade={hud.endingFade}
         choiceVisible={hud.endingChoiceVisible}
         endingVariant={hud.endingVariant}
+        runStats={hud.endingStats}
         onSelectEndingChoice={onSelectEndingChoice}
         onReturnToMainMenu={onReturnToMainMenu}
         onRestartEternalLoop={onRestartEternalLoop}

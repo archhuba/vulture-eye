@@ -708,6 +708,50 @@ export class OldManClimaxController {
     this.jumpscareMountedToCamera = true;
   }
 
+  public getJumpscareGroup(): THREE.Group {
+    return this.jumpscareRigGroup;
+  }
+
+  public setMirrorRevealActive(mount: THREE.Object3D | null, active: boolean, dt = 0): void {
+    if (active && mount) {
+      this.jumpscareRigGroup.visible = false;
+      this.jumpscareKeyLight.intensity = 0;
+      this.jumpscareRimLight.intensity = 0;
+      if (this.standingJumpscareChar.group.parent !== mount) {
+        mount.add(this.standingJumpscareChar.group);
+        this.standingJumpscareChar.setPose('standing');
+        this.standingJumpscareChar.group.scale.setScalar(1);
+        this.standingJumpscareChar.group.position.set(0, 0, 0);
+        this.standingJumpscareChar.group.rotation.set(0, 0, 0);
+      }
+      this.standingJumpscareChar.group.visible = true;
+      if (dt > 0) {
+        this.standingJumpscareChar.update(dt);
+      }
+      return;
+    }
+
+    if (this.standingJumpscareChar.group.parent !== this.jumpscareRigGroup) {
+      this.jumpscareRigGroup.add(this.standingJumpscareChar.group);
+      this.standingJumpscareChar.setPose('standing');
+      this.standingJumpscareChar.group.scale.setScalar(1);
+      this.standingJumpscareChar.group.position.set(0, -1.43, -0.78);
+      this.standingJumpscareChar.group.rotation.set(-0.04, 0, 0);
+    }
+  }
+
+  public setExternalJumpscareActive(
+    camera: THREE.Camera,
+    active: boolean,
+    elapsed = 0,
+    dt = 0,
+  ): void {
+    this.setMirrorRevealActive(null, false, 0);
+    this.standingJumpscareChar.setPose('standing');
+    this.standingJumpscareChar.group.scale.setScalar(1);
+    this.setStandingJumpscareActive(camera, active, elapsed, dt);
+  }
+
   private setStandingJumpscareActive(
     camera: THREE.Camera,
     active: boolean,
@@ -718,10 +762,17 @@ export class OldManClimaxController {
       this.mountJumpscareRig(camera);
     }
 
+    if (this.standingJumpscareChar.group.parent !== this.jumpscareRigGroup) {
+      this.jumpscareRigGroup.add(this.standingJumpscareChar.group);
+    }
+
     this.jumpscareRigGroup.visible = active;
+    this.standingJumpscareChar.group.visible = active;
     if (!active) {
       this.jumpscareKeyLight.intensity = 0;
       this.jumpscareRimLight.intensity = 0;
+      this.standingJumpscareChar.group.position.set(0, -1.43, -0.78);
+      this.standingJumpscareChar.group.rotation.set(-0.04, 0, 0);
       return;
     }
 
@@ -1135,6 +1186,7 @@ export class OldManClimaxController {
   public dispose(): void {
     window.removeEventListener('cheshm:chessVanishOldMan', this.handleChessVanishOldMan);
     this.horrorAudio.dispose();
+    this.setMirrorRevealActive(null, false, 0);
     if (this.jumpscareRigGroup.parent) {
       this.jumpscareRigGroup.parent.remove(this.jumpscareRigGroup);
     }

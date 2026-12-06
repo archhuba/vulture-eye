@@ -79,6 +79,7 @@ export interface PlayVoiceOptions {
   forceSubtitle?: boolean;
   minDurationMs?: number;
   onDurationKnown?: (durationSec: number) => void;
+  onAudioEnded?: (cueId: string) => void;
   onSubtitleStart?: (payload: SubtitlePayload) => void;
   onSubtitleEnd?: (cueId: string) => void;
 }
@@ -777,6 +778,10 @@ async function executeSingleCue(
         soundManager.setVoiceDialogueRainDucked(false);
       }
       globalTalkingHook?.(entry.speaker, false);
+
+      if (!skipPostDelay && sessionAtCueStart === voiceSessionToken) {
+        options.onAudioEnded?.(String(cueId));
+      }
 
       if (skipPostDelay || remainingPostDelayMs <= 0) {
         finalize();

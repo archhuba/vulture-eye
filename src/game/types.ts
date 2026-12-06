@@ -48,9 +48,12 @@ export type PropId =
   | 'study_wrong_book'
   | 'kitchen_counter_note'
   | 'kitchen_morse_chart'
+  | 'kitchen_drawer'
+  | 'kitchen_cabinet'
   | 'kitchen_sink_drain'
   | 'kitchen_radio'
-  | 'kitchen_grandfather_clock';
+  | 'kitchen_grandfather_clock'
+  | 'canvas_puzzle_dial';
 
 export type Inspect3DItemId =
   | 'clue_photo'
@@ -62,8 +65,10 @@ export type Inspect3DItemId =
   | 'archive_ledger'
   | 'rusty_kitchen_key'
   | 'crimson_morse_book'
+  | 'morse_cassette_tape'
   | 'kitchen_counter_note'
   | 'kitchen_morse_chart'
+  | 'morse_code_guide'
   | (string & {});
 
 export interface InventoryItem {
@@ -75,8 +80,15 @@ export interface InventoryItem {
   collected: boolean;
 }
 
-export type GraphicsQuality = 'low' | 'medium' | 'high';
+export type ResolvedGraphicsQuality = 'potato' | 'low' | 'medium' | 'high';
+export type GraphicsQuality = 'auto' | ResolvedGraphicsQuality;
 export type ShadowQuality = 'off' | 'soft';
+
+export interface GraphicsApplyProgress {
+  active: boolean;
+  percent: number;
+  stage: 'preparing' | 'resolution' | 'shadows' | 'textures' | 'shaders' | 'done';
+}
 
 export interface GameSettings {
   language: Language;
@@ -116,6 +128,14 @@ export interface ActiveInspection3D {
   note: string;
   canCollect: boolean;
   fromInventory: boolean;
+  bookOpen?: boolean;
+}
+
+export interface EndingRunStats {
+  playTimeSeconds: number;
+  cluesCount: number;
+  puzzlesSolvedCount: number;
+  wrongAttempts: number;
 }
 
 export interface HudSnapshot {
@@ -153,5 +173,9 @@ export interface HudSnapshot {
   endingFade: number;
   endingChoiceVisible: boolean;
   endingVariant: 'awakening' | 'denial' | null;
+  endingStats?: EndingRunStats;
   isSavingCheckpoint?: boolean;
+  resolvedGraphicsQuality?: ResolvedGraphicsQuality;
+  graphicsApplyProgress?: GraphicsApplyProgress | null;
+  lowFpsNotice?: boolean;
 }

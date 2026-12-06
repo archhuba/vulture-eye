@@ -1,6 +1,7 @@
 import * as THREE from 'three';
+import { GRAPHICS_TIER_PROFILES } from '../core/graphicsQuality';
 import type { AABB2D } from '../roomBuilder';
-import type { PropId } from '../types';
+import type { PropId, ResolvedGraphicsQuality } from '../types';
 import { createHorrorDoor, type HorrorDoorController } from './door';
 
 export interface StairwellResult {
@@ -19,6 +20,7 @@ export interface StairwellResult {
   isOnStairs: (x: number, z: number) => boolean;
   groundHeightAt: (x: number, z: number) => number;
   patchHallwayColliders: (hallwayColliders: AABB2D[]) => AABB2D[];
+  setGraphicsQuality?: (quality: ResolvedGraphicsQuality) => void;
   update: (elapsed: number, dt: number) => void;
   dispose: () => void;
 }
@@ -685,6 +687,12 @@ export function buildAct3Stairwell(hallwayGroup: THREE.Group): StairwellResult {
     return patched;
   };
 
+  const setGraphicsQuality = (quality: ResolvedGraphicsQuality) => {
+    const profile = GRAPHICS_TIER_PROFILES[quality];
+    midStairSpill.visible = true;
+    midStairSpill.intensity = 0.28 * profile.secondaryLightsScale;
+  };
+
   const update = (elapsed: number, dt: number) => {
     bedroomHorrorDoor.update(dt);
 
@@ -715,6 +723,7 @@ export function buildAct3Stairwell(hallwayGroup: THREE.Group): StairwellResult {
     isOnStairs,
     groundHeightAt,
     patchHallwayColliders,
+    setGraphicsQuality,
     update,
     dispose,
   };

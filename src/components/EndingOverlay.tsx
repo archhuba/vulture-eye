@@ -1,7 +1,7 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CreditsScreen } from './CreditsScreen';
 import { DeveloperNotesModal } from './DeveloperNotesModal';
-import type { GamePhase, Language } from '../game/types';
+import type { EndingRunStats, GamePhase, Language } from '../game/types';
 
 export interface EndingOverlayProps {
   phase: GamePhase;
@@ -9,9 +9,16 @@ export interface EndingOverlayProps {
   endingFade: number;
   choiceVisible: boolean;
   endingVariant: 'awakening' | 'denial' | null;
+  runStats?: EndingRunStats;
   onSelectEndingChoice: (choice: 'awakening' | 'denial') => void;
   onReturnToMainMenu: () => void;
   onRestartEternalLoop: () => void;
+}
+
+interface CaseEvaluationReport {
+  profileTitle: string;
+  paragraphs: string[];
+  closingNote: string;
 }
 
 const AWAKENING_PARAGRAPHS_FA: readonly string[] = [
@@ -46,13 +53,162 @@ const DENIAL_PARAGRAPHS_EN: readonly string[] = [
 const DENIAL_FINAL_LINE_EN =
   'He who fears waking up is condemned to live a single night a thousand times.';
 
-// Final text finishes fading in at ~14.8s (13400ms start + 1400ms transition),
-// followed by a full 12-second reading pause before transitioning to Credits.
+// Final text & AI case dossier finish fading in at ~14.8s (13400ms start + 1400ms transition),
+// followed by a comfortable reading pause (or instant manual proceed) before Credits.
 const AWAKENING_STAGE_DELAYS_MS = [350, 3400, 7200, 11000, 13400];
 const DENIAL_STAGE_DELAYS_MS = [550, 3600, 7200, 11200, 13400];
-const EPILOGUE_READING_PAUSE_MS = 12000;
+const EPILOGUE_READING_PAUSE_MS = 24000;
 const EPILOGUE_FINAL_FADE_MS = 1400;
 const EPILOGUE_EXIT_FADE_MS = 900;
+const CASE_ANALYSIS_TIMEOUT_MS = 8000;
+
+const PERSIAN_DIGITS = ['۰', '۱', '۲', '۳', '۴', '۵', '۶', '۷', '۸', '۹'];
+
+function localizeDigits(value: string | number, language: Language): string {
+  const str = String(value);
+  if (language !== 'fa') return str;
+  return str.replace(/\d/g, (d) => PERSIAN_DIGITS[Number(d)] ?? d);
+}
+
+function formatDuration(seconds: number, language: Language): string {
+  const safe = Math.max(0, Math.round(seconds));
+  const mins = Math.floor(safe / 60);
+  const secs = safe % 60;
+  const formatted = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  return localizeDigits(formatted, language);
+}
+
+function buildFallbackCaseEvaluation(
+  isDenial: boolean,
+  language: Language,
+  stats: EndingRunStats,
+): CaseEvaluationReport {
+  const thorough = stats.cluesCount >= 8;
+  const methodical = stats.wrongAttempts <= 2;
+  const deliberate = stats.playTimeSeconds >= 600;
+
+  if (language === 'fa') {
+    if (isDenial) {
+      const profileTitle = thorough
+        ? 'الگوی رفتاری: بازجویِ گرفتار در حافظه'
+        : 'الگوی رفتاری: گریزِ تدافعی از مواجهه';
+      const firstPara = thorough
+        ? `با وجود گردآوریِ ${localizeDigits(stats.cluesCount, 'fa')} سرنخ و سند از گوشه‌وکنارِ خانه، سوژه در لحظه نهاییِ آینه ترجیح داد حقیقتِ عریان را پشتِ دیوارِ انکار پنهان کند. ذهنِ او نشانه‌ها را دقیق کنار هم چید، اما پذیرشِ رنجِ نهفته در آن‌ها را به شبی دیگر موکول کرد.`
+        : `سوژه با ثبتِ ${localizeDigits(stats.cluesCount, 'fa')} سند و نشانه‌ی پراکنده، پیش از آنکه تمامِ لایه‌های حافظه را بگشاید در برابر آینه‌ی شکسته عقب نشست. خاموش شدنِ فانوس نشان می‌دهد مکانیزمِ دفاعیِ ذهن هنوز «پیرمرد» را به عنوان سپری در برابرِ سوگواری حفظ کرده است.`;
+      const secondPara = methodical
+        ? 'دقت در گشودن قفل‌ها و کم‌خطا بودنِ استنتاج‌ها نشان از هوشیاریِ تحلیلیِ بالا دارد، اما همین کنترل‌گری در لحظه‌ی اعتراف به قفلی تازه تبدیل شد و چرخه‌ی شبانه را دوباره به حرکت درآورد.'
+        : 'شتاب‌زدگی و آزمون‌وخطاهای مکرر در مسیر جست‌وجو، اضطرابِ پنهانی را آشکار می‌کند که سرانجام در اتاقِ طبقه بالا بر اراده‌ی بیدار شدن غلبه کرد.';
+      return {
+        profileTitle,
+        paragraphs: [firstPara, secondPara],
+        closingNote: 'وضعیت پرونده: باز — سوژه در حلقه تکرارِ شبانه باقی ماند.',
+      };
+    }
+
+    const profileTitle = thorough
+      ? 'الگوی رفتاری: کارآگاهِ حقیقت‌جو و بیدار'
+      : 'الگوی رفتاری: عبورِ شجاعانه از مهِ انکار';
+    const firstPara = thorough
+      ? `بررسیِ ${localizeDigits(stats.cluesCount, 'fa')} مدرک و یادداشتِ بایگانی‌شده نشان می‌دهد سوژه بدونِ چشم‌پوشی از جزئیاتِ تلخ، لایه‌به‌لایه به هسته‌ی اصلیِ توهم نفوذ کرد. در مواجهه با آینه‌ی شکسته، پیوندِ منطقیِ شواهد بر ترسِ دیرینه پیروز شد.`
+      : `هرچند بخشی از اسنادِ پراکنده در سایه‌های خانه باقی ماند، اما ${localizeDigits(stats.cluesCount, 'fa')} سرنخِ کلیدی برای شکستنِ طلسمِ انکار کافی بود. سوژه در لحظه‌ی سرنوشت‌ساز، به‌جای فرار به تاریکی، به تپشِ واقعیِ قلبِ خود گوش سپرد.`;
+    const secondPara = deliberate
+      ? 'ریتمِ صبورانه و تأمل‌برانگیزِ کاوش نشان از ذهنی دارد که برای درکِ کاملِ ماجرا عجله نکرد؛ همین مکثِ آگاهانه زمینه‌ی رهایی از تصویرِ پیرمرد و بازگشت به نورِ صبح را فراهم ساخت.'
+      : methodical
+        ? 'تصمیم‌گیریِ قاطع و کم‌خطا در حل معماهای خانه، تمرکزِ ذهنیِ استواری را ثبت کرده است که سرانجام توانست صدای مادر را از میانِ اضطراب بازشناسد.'
+        : 'با وجودِ لغزش‌ها و تردیدهای میانی در قفل‌ها و قفسه‌ها، پافشاریِ سوژه تا پایانِ بازجویی ثابت کرد که اراده‌ی مواجهه با حقیقت از وزنِ عذاب وجدان نیرومندتر است.';
+    return {
+      profileTitle,
+      paragraphs: [firstPara, secondPara],
+      closingNote: 'وضعیت پرونده: مختومه — پذیرشِ حقیقت ثبت و تأیید شد.',
+    };
+  }
+
+  if (isDenial) {
+    const profileTitle = thorough
+      ? 'Psychological Profile: The Reluctant Investigator'
+      : 'Psychological Profile: Defensive Evasion';
+    const firstPara = thorough
+      ? `Despite assembling ${stats.cluesCount} clues and case documents across the house, the subject chose to seal the truth behind the cracked mirror at the final threshold. Analytical perception was sharp enough to uncover the evidence, yet emotional defense overrode acceptance.`
+      : `With ${stats.cluesCount} recovered fragments, the subject stepped back from the cracked glass before every corner of memory was illuminated. Extinguishing the lantern confirms the mind still clings to the figure of the Old Man as armor against grief.`;
+    const secondPara = methodical
+      ? 'Low error rates across the house locks reveal disciplined reasoning, yet that same need for control turned inward at the moment of confession—resetting the midnight cycle once again.'
+      : 'Repeated false leads along the investigation mirror an underlying restlessness that ultimately tipped the balance toward denial in the upstairs bedroom.';
+    return {
+      profileTitle,
+      paragraphs: [firstPara, secondPara],
+      closingNote: 'Case Status: Unresolved — Subject remains bound to the nocturnal loop.',
+    };
+  }
+
+  const profileTitle = thorough
+    ? 'Psychological Profile: Lucidity Through Evidence'
+    : 'Psychological Profile: Instinctive Awakening';
+  const firstPara = thorough
+    ? `By cataloguing ${stats.cluesCount} distinct documents and clues, the subject dismantled the hallucination piece by piece without turning away from painful details. At the cracked mirror, forensic clarity triumphed over years of buried guilt.`
+    : `Even with shadows left unexplored, ${stats.cluesCount} decisive clues proved enough to fracture the illusion. When the final choice arrived, the subject listened to the heartbeat beneath the floorboards instead of retreating into darkness.`;
+  const secondPara = deliberate
+    ? 'A measured, deliberate investigative pace points to a mind willing to sit with discomfort until every pattern aligned—opening the way back to morning light.'
+    : methodical
+      ? 'Decisive problem-solving with minimal false leads reflects steady composure under mounting dread, allowing the subject to recognize his mother’s voice through the storm.'
+      : 'Despite moments of hesitation and false leads among the locks and shelves, persistence carried the investigation past self-deception and into release.';
+  return {
+    profileTitle,
+    paragraphs: [firstPara, secondPara],
+    closingNote: 'Case Status: Closed — Truth acknowledged and archived.',
+  };
+}
+
+function parseRemoteAnalysisResponse(
+  payload: unknown,
+  isDenial: boolean,
+  language: Language,
+  stats: EndingRunStats,
+): CaseEvaluationReport | null {
+  if (!payload || typeof payload !== 'object') return null;
+  const record = payload as Record<string, unknown>;
+  const fallback = buildFallbackCaseEvaluation(isDenial, language, stats);
+
+  const rawProfile =
+    (typeof record.profileTitle === 'string' && record.profileTitle.trim()) ||
+    (typeof record.archetype === 'string' && record.archetype.trim()) ||
+    (typeof record.title === 'string' && record.title.trim()) ||
+    fallback.profileTitle;
+
+  const rawClosing =
+    (typeof record.closingNote === 'string' && record.closingNote.trim()) ||
+    (typeof record.verdict === 'string' && record.verdict.trim()) ||
+    fallback.closingNote;
+
+  let paragraphs: string[] = [];
+  if (Array.isArray(record.paragraphs)) {
+    paragraphs = record.paragraphs
+      .filter((p): p is string => typeof p === 'string' && p.trim().length > 0)
+      .map((p) => p.trim());
+  } else {
+    const rawBody =
+      (typeof record.analysis === 'string' && record.analysis.trim()) ||
+      (typeof record.evaluation === 'string' && record.evaluation.trim()) ||
+      (typeof record.report === 'string' && record.report.trim()) ||
+      (typeof record.summary === 'string' && record.summary.trim()) ||
+      (typeof record.text === 'string' && record.text.trim()) ||
+      (typeof record.message === 'string' && record.message.trim()) ||
+      '';
+    if (rawBody) {
+      paragraphs = rawBody
+        .split(/\n{2,}|\r\n\r\n/)
+        .map((chunk) => chunk.trim())
+        .filter(Boolean);
+    }
+  }
+
+  if (paragraphs.length === 0) return null;
+
+  return {
+    profileTitle: rawProfile,
+    paragraphs: paragraphs.slice(0, 4),
+    closingNote: rawClosing,
+  };
+}
 
 export const EndingOverlay: React.FC<EndingOverlayProps> = ({
   phase,
@@ -60,6 +216,7 @@ export const EndingOverlay: React.FC<EndingOverlayProps> = ({
   endingFade,
   choiceVisible,
   endingVariant,
+  runStats,
   onSelectEndingChoice,
   onReturnToMainMenu,
   onRestartEternalLoop,
@@ -70,7 +227,33 @@ export const EndingOverlay: React.FC<EndingOverlayProps> = ({
   const [epilogueFadingOut, setEpilogueFadingOut] = useState<boolean>(false);
   const [endingStep, setEndingStep] = useState<'epilogue' | 'credits'>('epilogue');
   const [developerNotesOpen, setDeveloperNotesOpen] = useState<boolean>(false);
+  const [analysisLoading, setAnalysisLoading] = useState<boolean>(false);
+  const [analysisReport, setAnalysisReport] = useState<CaseEvaluationReport | null>(null);
   const loopTriggeredRef = useRef<boolean>(false);
+  const creditsTransitionStartedRef = useRef<boolean>(false);
+  const creditsFadeTimerRef = useRef<number | null>(null);
+
+  const normalizedStats = useMemo<EndingRunStats>(
+    () => ({
+      playTimeSeconds: Math.max(1, Math.round(runStats?.playTimeSeconds ?? 0)),
+      cluesCount: Math.max(0, Math.round(runStats?.cluesCount ?? 0)),
+      puzzlesSolvedCount: Math.max(0, Math.round(runStats?.puzzlesSolvedCount ?? 0)),
+      wrongAttempts: Math.max(0, Math.round(runStats?.wrongAttempts ?? 0)),
+    }),
+    [
+      runStats?.playTimeSeconds,
+      runStats?.cluesCount,
+      runStats?.puzzlesSolvedCount,
+      runStats?.wrongAttempts,
+    ],
+  );
+
+  const endingTitle = useMemo(() => {
+    if (isDenial) {
+      return isFa ? 'پایان حلقه ابدی — انکار' : 'Eternal Loop Ending — Denial';
+    }
+    return isFa ? 'پایان بیداری — رهایی' : 'Awakening Ending — Release';
+  }, [isDenial, isFa]);
 
   const triggerEternalLoopOnce = useCallback(() => {
     if (loopTriggeredRef.current) return;
@@ -78,13 +261,94 @@ export const EndingOverlay: React.FC<EndingOverlayProps> = ({
     onRestartEternalLoop();
   }, [onRestartEternalLoop]);
 
+  const transitionToCredits = useCallback(() => {
+    if (creditsTransitionStartedRef.current) return;
+    creditsTransitionStartedRef.current = true;
+    setEpilogueFadingOut(true);
+    creditsFadeTimerRef.current = window.setTimeout(() => {
+      creditsFadeTimerRef.current = null;
+      setEndingStep('credits');
+    }, EPILOGUE_EXIT_FADE_MS);
+  }, []);
+
+  // Fetch AI Case Psychological & Detective Evaluation when ending starts
   useEffect(() => {
+    if (phase !== 'ending') {
+      setAnalysisLoading(false);
+      setAnalysisReport(null);
+      return;
+    }
+
+    let cancelled = false;
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort(), CASE_ANALYSIS_TIMEOUT_MS);
+
+    setAnalysisLoading(true);
+    setAnalysisReport(null);
+
+    const requestBody = {
+      endingTitle,
+      playTimeSeconds: normalizedStats.playTimeSeconds,
+      cluesCount: normalizedStats.cluesCount,
+      wrongAttempts: normalizedStats.wrongAttempts,
+      puzzlesSolvedCount: normalizedStats.puzzlesSolvedCount,
+      endingVariant: isDenial ? 'denial' : 'awakening',
+      language,
+    };
+
+    void (async () => {
+      try {
+        const response = await fetch('/api/case-analysis', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(requestBody),
+          signal: controller.signal,
+        });
+
+        if (!response.ok) {
+          throw new Error(`HTTP ${response.status}`);
+        }
+
+        const data: unknown = await response.json();
+        const parsed = parseRemoteAnalysisResponse(data, isDenial, language, normalizedStats);
+        if (!cancelled) {
+          setAnalysisReport(
+            parsed ?? buildFallbackCaseEvaluation(isDenial, language, normalizedStats),
+          );
+          setAnalysisLoading(false);
+        }
+      } catch {
+        // Silent graceful fallback for offline / local preview without Edge backend
+        if (!cancelled) {
+          setAnalysisReport(buildFallbackCaseEvaluation(isDenial, language, normalizedStats));
+          setAnalysisLoading(false);
+        }
+      } finally {
+        window.clearTimeout(timeoutId);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timeoutId);
+      controller.abort();
+    };
+  }, [phase, isDenial, language, endingTitle, normalizedStats]);
+
+  // Epilogue staged reveal + gentle auto-advance timer to Credits
+  useEffect(() => {
+    if (creditsFadeTimerRef.current !== null) {
+      window.clearTimeout(creditsFadeTimerRef.current);
+      creditsFadeTimerRef.current = null;
+    }
+
     if (phase !== 'ending') {
       setRevealedCount(0);
       setEpilogueFadingOut(false);
       setEndingStep('epilogue');
       setDeveloperNotesOpen(false);
       loopTriggeredRef.current = false;
+      creditsTransitionStartedRef.current = false;
       return;
     }
 
@@ -93,6 +357,7 @@ export const EndingOverlay: React.FC<EndingOverlayProps> = ({
     setEndingStep('epilogue');
     setDeveloperNotesOpen(false);
     loopTriggeredRef.current = false;
+    creditsTransitionStartedRef.current = false;
 
     const delays = isDenial ? DENIAL_STAGE_DELAYS_MS : AWAKENING_STAGE_DELAYS_MS;
     const prefersReducedMotion =
@@ -101,16 +366,16 @@ export const EndingOverlay: React.FC<EndingOverlayProps> = ({
 
     if (prefersReducedMotion) {
       setRevealedCount(delays.length);
-      const fadeOutTimer = window.setTimeout(() => {
-        setEpilogueFadingOut(true);
+      const autoTimer = window.setTimeout(() => {
+        transitionToCredits();
       }, EPILOGUE_READING_PAUSE_MS);
-      const creditsTimer = window.setTimeout(() => {
-        setEndingStep('credits');
-      }, EPILOGUE_READING_PAUSE_MS + EPILOGUE_EXIT_FADE_MS);
 
       return () => {
-        window.clearTimeout(fadeOutTimer);
-        window.clearTimeout(creditsTimer);
+        window.clearTimeout(autoTimer);
+        if (creditsFadeTimerRef.current !== null) {
+          window.clearTimeout(creditsFadeTimerRef.current);
+          creditsFadeTimerRef.current = null;
+        }
       };
     }
 
@@ -126,23 +391,142 @@ export const EndingOverlay: React.FC<EndingOverlayProps> = ({
 
     timers.push(
       window.setTimeout(() => {
-        setEpilogueFadingOut(true);
+        transitionToCredits();
       }, epilogueFadeStartMs),
-    );
-    timers.push(
-      window.setTimeout(() => {
-        setEndingStep('credits');
-      }, epilogueFadeStartMs + EPILOGUE_EXIT_FADE_MS),
     );
 
     return () => {
       timers.forEach((id) => window.clearTimeout(id));
+      if (creditsFadeTimerRef.current !== null) {
+        window.clearTimeout(creditsFadeTimerRef.current);
+        creditsFadeTimerRef.current = null;
+      }
     };
-  }, [phase, isDenial]);
+  }, [phase, isDenial, transitionToCredits]);
 
   const awakeningParagraphs = isFa ? AWAKENING_PARAGRAPHS_FA : AWAKENING_PARAGRAPHS_EN;
   const denialParagraphs = isFa ? DENIAL_PARAGRAPHS_FA : DENIAL_PARAGRAPHS_EN;
   const denialFinalLine = isFa ? DENIAL_FINAL_LINE_FA : DENIAL_FINAL_LINE_EN;
+
+  const formattedDuration = formatDuration(normalizedStats.playTimeSeconds, language);
+  const formattedClues = localizeDigits(normalizedStats.cluesCount, language);
+  const formattedWrong = localizeDigits(normalizedStats.wrongAttempts, language);
+
+  const dossierBorderClass = isDenial ? 'border-[#B85858]/28' : 'border-[#E5B878]/25';
+  const dossierAccentClass = isDenial ? 'text-[#D48A8A]' : 'text-[#DFB97E]';
+  const dossierDividerClass = isDenial ? 'bg-[#B85858]/20' : 'bg-[#E5B878]/20';
+  const dossierProgressClass = isDenial ? 'bg-[#C86B6B]/65' : 'bg-[#E5B878]/65';
+  const continueBtnClass = isDenial
+    ? 'border-[#B85858]/45 bg-[#0F090B] text-[#EFE7E4] hover:border-[#D97272] hover:bg-[#8E2A2A] hover:text-[#FFF8F6] focus-visible:outline-[#D97272]'
+    : 'border-[#E5B878]/45 bg-[#0C0F16] text-[#F4ECE0] hover:border-[#F3CA8E] hover:bg-[#E5B878] hover:text-[#080A0F] focus-visible:outline-[#F3CA8E]';
+
+  const renderCaseEvaluationCard = () => (
+    <section
+      aria-label={isFa ? 'گزارش تحلیل هوشمند پرونده' : 'AI Case Analysis Report'}
+      className={`mt-10 w-full border ${dossierBorderClass} bg-[#07090E]/92 p-6 text-start transition-all duration-[1400ms] ease-out sm:mt-12 sm:p-7 [@media(max-height:520px)]:mt-4 [@media(max-height:520px)]:p-4 ${
+        revealedCount >= 5 ? 'translate-y-0 opacity-100' : 'pointer-events-none translate-y-4 opacity-0'
+      }`}
+    >
+      {/* Dossier Header & AI Case Analysis Label */}
+      <div className="flex flex-col gap-1.5">
+        <div className={`text-xs font-medium tracking-wide ${dossierAccentClass}`}>
+          {isFa
+            ? 'گزارش تحلیل هوشمند پرونده · ارزیابی روانشناختی و کارآگاهی'
+            : 'AI Case Analysis Report · Psychological & Detective Evaluation'}
+        </div>
+        <h2
+          className={`text-base font-semibold text-[#F4ECE0] sm:text-lg ${
+            isFa ? 'font-persian' : 'font-display-en'
+          }`}
+        >
+          {isFa ? 'پرونده‌ی ارزیابی بازپرس' : 'Case Psychological Dossier'}
+        </h2>
+      </div>
+
+      {/* Unboxed Tabular Run Metrics Strip */}
+      <div className="mt-3.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-[#A8A092]">
+        <span className="tabular-nums">
+          {isFa ? 'مدت زمان کاوش:' : 'Completion Time:'}{' '}
+          <span className="font-mono font-medium text-[#E5DDD0]">{formattedDuration}</span>
+        </span>
+        <span aria-hidden="true" className="text-[#565D6A]">
+          ·
+        </span>
+        <span className="tabular-nums">
+          {isFa ? 'سرنخ‌ها و اسناد:' : 'Clues & Documents:'}{' '}
+          <span className="font-mono font-medium text-[#E5DDD0]">{formattedClues}</span>
+        </span>
+        <span aria-hidden="true" className="text-[#565D6A]">
+          ·
+        </span>
+        <span className="tabular-nums">
+          {isFa ? 'تلاش‌های نادرست:' : 'False Leads:'}{' '}
+          <span className="font-mono font-medium text-[#E5DDD0]">{formattedWrong}</span>
+        </span>
+      </div>
+
+      <div className={`my-5 h-px w-full ${dossierDividerClass} [@media(max-height:520px)]:my-3`} />
+
+      {/* Evaluation Body / Subtle Loading State */}
+      {analysisLoading || !analysisReport ? (
+        <div role="status" aria-live="polite" className="py-3">
+          <p
+            className={`text-sm text-[#CFC7B9] ${
+              isFa ? 'font-persian' : 'font-serif'
+            }`}
+          >
+            {isFa ? 'در حال تنظیم گزارش پرونده...' : 'Compiling case evaluation...'}
+          </p>
+          <div className="mt-3.5 h-px w-full overflow-hidden bg-white/10">
+            <div className={`h-full w-1/3 animate-pulse ${dossierProgressClass}`} />
+          </div>
+        </div>
+      ) : (
+        <div className="space-y-4">
+          <div
+            className={`text-sm font-semibold ${dossierAccentClass} ${
+              isFa ? 'font-persian' : 'font-serif'
+            }`}
+          >
+            {analysisReport.profileTitle}
+          </div>
+
+          <div className="space-y-3">
+            {analysisReport.paragraphs.map((paragraph, idx) => (
+              <p
+                key={idx}
+                className={`text-sm leading-[2.05] text-[#DDD5C7] sm:text-[15px] [@media(max-height:520px)]:text-xs [@media(max-height:520px)]:leading-relaxed ${
+                  isFa ? 'font-persian tracking-[0.01em]' : 'font-serif'
+                }`}
+              >
+                {paragraph}
+              </p>
+            ))}
+          </div>
+
+          <div className="pt-2 text-xs text-[#9C9486]">
+            {analysisReport.closingNote}
+          </div>
+        </div>
+      )}
+    </section>
+  );
+
+  const renderContinueToCreditsButton = () => (
+    <div
+      className={`mt-8 transition-all duration-[1400ms] ease-out [@media(max-height:520px)]:mt-4 ${
+        revealedCount >= 5 ? 'translate-y-0 opacity-100' : 'pointer-events-none translate-y-3 opacity-0'
+      }`}
+    >
+      <button
+        type="button"
+        onClick={transitionToCredits}
+        className={`min-h-[44px] cursor-pointer whitespace-nowrap border px-6 py-2.5 text-sm font-medium transition-colors duration-200 focus-visible:outline-2 focus-visible:outline-offset-2 [@media(max-height:520px)]:min-h-[36px] [@media(max-height:520px)]:px-5 [@media(max-height:520px)]:py-1.5 [@media(max-height:520px)]:text-xs ${continueBtnClass}`}
+      >
+        {isFa ? 'ادامه به تیتراژ پایانی' : 'Continue to Credits'}
+      </button>
+    </div>
+  );
 
   return (
     <>
@@ -206,7 +590,7 @@ export const EndingOverlay: React.FC<EndingOverlayProps> = ({
         />
       )}
 
-      {/* Ending Epilogue Screen (holds for 12s after final line, then transitions to Credits) */}
+      {/* Ending Epilogue Screen + AI Case Psychological & Detective Evaluation */}
       {phase === 'ending' && endingStep === 'epilogue' && (
         <div
           dir={isFa ? 'rtl' : 'ltr'}
@@ -229,7 +613,7 @@ export const EndingOverlay: React.FC<EndingOverlayProps> = ({
 
           {isDenial ? (
             /* Eternal Loop (Denial) Epilogue */
-            <div className="relative mx-auto flex min-h-full w-full max-w-2xl flex-col items-center justify-center px-6 py-16 text-center sm:px-10 sm:py-24 [@media(max-height:520px)]:py-5">
+            <div className="relative mx-auto flex min-h-full w-full max-w-2xl flex-col items-center justify-center px-6 py-16 text-center sm:px-10 sm:py-20 [@media(max-height:520px)]:py-5">
               <div className="space-y-8 sm:space-y-9 [@media(max-height:520px)]:space-y-3">
                 {denialParagraphs.map((text, idx) => {
                   const visible = revealedCount >= idx + 1;
@@ -267,13 +651,16 @@ export const EndingOverlay: React.FC<EndingOverlayProps> = ({
                     isFa ? 'font-persian' : 'font-display-en'
                   }`}
                 >
-                  {isFa ? 'پایان حلقه ابدی — انکار' : 'Eternal Loop Ending — Denial'}
+                  {endingTitle}
                 </h1>
               </div>
+
+              {renderCaseEvaluationCard()}
+              {renderContinueToCreditsButton()}
             </div>
           ) : (
             /* Awakening Ending Epilogue over soft piano melody */
-            <div className="relative mx-auto flex min-h-full w-full max-w-2xl flex-col items-center justify-center px-6 py-16 text-center sm:px-10 sm:py-24 [@media(max-height:520px)]:py-5">
+            <div className="relative mx-auto flex min-h-full w-full max-w-2xl flex-col items-center justify-center px-6 py-16 text-center sm:px-10 sm:py-20 [@media(max-height:520px)]:py-5">
               <div className="space-y-8 sm:space-y-9 [@media(max-height:520px)]:space-y-3">
                 {awakeningParagraphs.map((text, idx) => {
                   const visible = revealedCount >= idx + 1;
@@ -302,9 +689,12 @@ export const EndingOverlay: React.FC<EndingOverlayProps> = ({
                     isFa ? 'font-persian' : 'font-display-en'
                   }`}
                 >
-                  {isFa ? 'پایان بیداری — رهایی' : 'Awakening Ending — Release'}
+                  {endingTitle}
                 </h1>
               </div>
+
+              {renderCaseEvaluationCard()}
+              {renderContinueToCreditsButton()}
             </div>
           )}
         </div>

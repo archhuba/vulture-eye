@@ -42,6 +42,7 @@ interface DevSkipEngineTarget {
     explodeBulb2: () => void;
   };
   boxUnlocked: boolean;
+  canvasPuzzle?: { forceSolve: () => void };
   tvArmed: boolean;
   tvTriggered: boolean;
   climaxState: 'idle' | 'pre_beat' | 'blackout' | 'done';
@@ -120,6 +121,7 @@ export function triggerDevActSkip(engine: CheshmEngine): void {
   e.inventorySystem.hasStudyExitItems = () => false;
 
   // 2. Mark Act 1 Living Room puzzles completed & clear climax/blackout if active
+  e.canvasPuzzle?.forceSolve();
   e.boxUnlocked = true;
   e.room.openLockedBox();
   e.tvTriggered = true;

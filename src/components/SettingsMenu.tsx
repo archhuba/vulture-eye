@@ -1,11 +1,17 @@
 import React, { useEffect, useState } from 'react';
 import { KeybindRemapperList } from './KeybindRemapperList';
 import { resetKeybinds } from '../game/core/keybinds';
+import { COPY } from '../game/localization';
+import type {
+  GraphicsApplyProgress,
+  GraphicsQuality,
+  ResolvedGraphicsQuality,
+  ShadowQuality,
+} from '../game/types';
 
 export type LanguageCode = 'fa' | 'en';
 export type SettingsMode = 'lobby' | 'pause';
-export type GraphicsQuality = 'low' | 'medium' | 'high';
-export type ShadowQuality = 'off' | 'soft';
+export type { GraphicsQuality, ShadowQuality };
 
 export interface SettingsState {
   language: LanguageCode;
@@ -30,11 +36,13 @@ export interface SettingsMenuProps {
   onBack: () => void;
   onReset?: () => void;
   onQuitToMainMenu?: () => void;
+  resolvedGraphicsQuality?: ResolvedGraphicsQuality;
+  graphicsApplyProgress?: GraphicsApplyProgress | null;
 }
 
 export const DEFAULT_SETTINGS_STATE: SettingsState = {
   language: 'fa',
-  graphicsQuality: 'high',
+  graphicsQuality: 'auto',
   shadows: 'soft',
   brightness: 1.0,
   muteAll: false,
@@ -50,7 +58,7 @@ export const DEFAULT_SETTINGS_STATE: SettingsState = {
 
 type TabId = 'graphics' | 'audio' | 'controls' | 'accessibility';
 
-const QUALITY_OPTS: GraphicsQuality[] = ['low', 'medium', 'high'];
+const QUALITY_OPTS: GraphicsQuality[] = ['auto', 'potato', 'low', 'medium', 'high'];
 const SHADOW_OPTS: ShadowQuality[] = ['off', 'soft'];
 
 export const SettingsMenu: React.FC<SettingsMenuProps> = ({
@@ -60,6 +68,8 @@ export const SettingsMenu: React.FC<SettingsMenuProps> = ({
   onBack,
   onReset,
   onQuitToMainMenu,
+  resolvedGraphicsQuality,
+  graphicsApplyProgress,
 }) => {
   const [activeTab, setActiveTab] = useState<TabId>('graphics');
 
@@ -77,12 +87,17 @@ export const SettingsMenu: React.FC<SettingsMenuProps> = ({
 
   const isFa = value.language === 'fa';
   const t = (fa: string, en: string) => (isFa ? fa : en);
+  const graphicsCopy = COPY[value.language].graphics;
+  const isApplyingGraphics = Boolean(graphicsApplyProgress?.active);
 
   const patch = (partial: Partial<SettingsState>) =>
     onChange({ ...value, ...partial });
 
-  const cycle = <T,>(list: T[], cur: T, dir: -1 | 1): T =>
-    list[(list.indexOf(cur) + dir + list.length) % list.length];
+  const cycle = <T,>(list: T[], cur: T, dir: -1 | 1): T => {
+    const idx = list.indexOf(cur);
+    const safeIdx = idx >= 0 ? idx : 0;
+    return list[(safeIdx + dir + list.length) % list.length];
+  };
 
   const tabs: Array<{ id: TabId; label: string }> = [
     { id: 'graphics', label: t('گرافیک', 'Graphics') },
@@ -91,11 +106,11 @@ export const SettingsMenu: React.FC<SettingsMenuProps> = ({
     { id: 'accessibility', label: t('دسترسی‌پذیری', 'Accessibility') },
   ];
 
-  const qualityLabel: Record<GraphicsQuality, string> = {
-    low: t('پایین', 'Low'),
-    medium: t('متوسط', 'Medium'),
-    high: t('بالا', 'High'),
-  };
+  const qualityLabel: Record<GraphicsQuality, string> = graphicsCopy.tiers;
+  const qualityDisplay =
+    value.graphicsQuality === 'auto' && resolvedGraphicsQuality
+      ? `${qualityLabel.auto} (${graphicsCopy.resolvedTiers[resolvedGraphicsQuality]})`
+      : qualityLabel[value.graphicsQuality] ?? qualityLabel.auto;
   const shadowLabel: Record<ShadowQuality, string> = {
     off: t('خاموش', 'Off'),
     soft: t('نرم', 'Soft'),
@@ -209,7 +224,9 @@ export const SettingsMenu: React.FC<SettingsMenuProps> = ({
               <>
                 <SettingRow label={t('کیفیت گرافیک', 'Graphics Quality')}>
                   <ArrowSelector
-                    value={qualityLabel[value.graphicsQuality]}
+                    value={qualityDisplay}
+                    highlight={value.graphicsQuality === 'auto'}
+                    disabled={isApplyingGraphics}
                     onPrev={() =>
                       patch({ graphicsQuality: cycle(QUALITY_OPTS, value.graphicsQuality, -1) })
                     }
@@ -222,6 +239,7 @@ export const SettingsMenu: React.FC<SettingsMenuProps> = ({
                 <SettingRow label={t('سایه‌ها', 'Shadows')}>
                   <ArrowSelector
                     value={shadowLabel[value.shadows]}
+                    disabled={isApplyingGraphics}
                     onPrev={() => patch({ shadows: cycle(SHADOW_OPTS, value.shadows, -1) })}
                     onNext={() => patch({ shadows: cycle(SHADOW_OPTS, value.shadows, 1) })}
                   />
@@ -355,6 +373,37 @@ export const SettingsMenu: React.FC<SettingsMenuProps> = ({
           )}
         </div>
       </div>
+
+      {/* Non-Blocking Async Graphics Apply Progress Overlay */}
+      {graphicsApplyProgress?.active && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#030407]/82 px-6"
+        >
+          <div className="w-full max-w-sm border border-amber-400/30 bg-[#090B10]/95 px-6 py-5 shadow-[0_24px_64px_rgba(0,0,0,0.92)]">
+            <div className="flex items-center justify-between gap-4 text-xs font-medium text-[#EFE9DF]">
+              <span>{graphicsCopy.applyingTitle}</span>
+              <span dir="ltr" className="font-mono text-xs tabular-nums text-[#E3AE5C]">
+                {Math.round(graphicsApplyProgress.percent)}%
+              </span>
+            </div>
+
+            <div className="mt-3 h-1.5 w-full overflow-hidden bg-white/10">
+              <div
+                className="h-full bg-[#E3AE5C] transition-[width] duration-150 ease-out"
+                style={{
+                  width: `${Math.min(100, Math.max(0, graphicsApplyProgress.percent))}%`,
+                }}
+              />
+            </div>
+
+            <p className="mt-2.5 text-[11px] text-[#B7AFA2]">
+              {graphicsCopy.stages[graphicsApplyProgress.stage]}
+            </p>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
@@ -374,20 +423,22 @@ const SettingRow: React.FC<{ label: string; children: React.ReactNode }> = ({
 const ArrowSelector: React.FC<{
   value: string;
   highlight?: boolean;
+  disabled?: boolean;
   onPrev: () => void;
   onNext: () => void;
-}> = ({ value, highlight, onPrev, onNext }) => (
-  <div className="flex min-w-[132px] items-center justify-between gap-3">
+}> = ({ value, highlight, disabled, onPrev, onNext }) => (
+  <div className="flex min-w-[148px] items-center justify-between gap-3">
     <button
       type="button"
+      disabled={disabled}
       onClick={onPrev}
       aria-label="Previous"
-      className="cursor-pointer px-1.5 text-sm text-[#9c9487] transition hover:text-[#e3ae5c]"
+      className="cursor-pointer px-1.5 text-sm text-[#9c9487] transition hover:text-[#e3ae5c] disabled:cursor-not-allowed disabled:opacity-40"
     >
       ‹
     </button>
     <span
-      className={`text-center font-medium ${
+      className={`text-center font-medium whitespace-nowrap ${
         highlight ? 'text-[#e3ae5c]' : 'text-[#eae4da]'
       }`}
     >
@@ -395,9 +446,10 @@ const ArrowSelector: React.FC<{
     </span>
     <button
       type="button"
+      disabled={disabled}
       onClick={onNext}
       aria-label="Next"
-      className="cursor-pointer px-1.5 text-sm text-[#9c9487] transition hover:text-[#e3ae5c]"
+      className="cursor-pointer px-1.5 text-sm text-[#9c9487] transition hover:text-[#e3ae5c] disabled:cursor-not-allowed disabled:opacity-40"
     >
       ›
     </button>

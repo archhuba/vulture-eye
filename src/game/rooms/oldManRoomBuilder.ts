@@ -12,7 +12,8 @@ import {
 } from '../core/act4Interrogation';
 import { createHorrorDoor, type HorrorDoorController } from './door';
 import { soundManager } from '../core/soundManager';
-import type { GraphicsQuality } from '../types';
+import { GRAPHICS_TIER_PROFILES } from '../core/graphicsQuality';
+import type { ResolvedGraphicsQuality } from '../types';
 
 export type FloorboardSymbolId = 'moon' | 'clock' | 'eye' | 'mask' | 'blade' | 'sun';
 
@@ -43,7 +44,7 @@ export interface OldManBedroomResult {
     sfxVolume: number,
     muted: boolean,
   ) => void;
-  setGraphicsQuality?: (quality: GraphicsQuality) => void;
+  setGraphicsQuality?: (quality: ResolvedGraphicsQuality) => void;
   update: (elapsed: number, dt: number) => void;
   dispose: () => void;
 }
@@ -1923,50 +1924,54 @@ export function buildAct3OldManBedroom(hallwayGroup: THREE.Group): OldManBedroom
   };
 
   let activeRainCount = rainCount;
-  let currentQuality: GraphicsQuality = 'high';
+  let currentQuality: ResolvedGraphicsQuality = 'high';
+  let currentProfile = GRAPHICS_TIER_PROFILES.high;
 
-  const setGraphicsQuality = (quality: GraphicsQuality) => {
+  const setGraphicsQuality = (quality: ResolvedGraphicsQuality) => {
     currentQuality = quality;
-    const ratio = quality === 'low' ? 0.35 : quality === 'medium' ? 0.7 : 1.0;
-    activeRainCount = Math.max(1, Math.round(rainCount * ratio));
+    currentProfile = GRAPHICS_TIER_PROFILES[quality];
+    rainStreaks.visible = currentProfile.rainEnabled;
+    activeRainCount = currentProfile.rainEnabled
+      ? Math.max(1, Math.round(rainCount * currentProfile.rainDensity))
+      : 0;
     rainGeom.setDrawRange(0, activeRainCount * 2);
-    if (quality === 'low') {
+
+    // Keep nightstandAccent.visible = true at all times so NUM_POINT_LIGHTS never changes mid-game
+    nightstandAccent.visible = true;
+    if (quality === 'potato' || quality === 'low' || !isCandleLit) {
       nightstandAccent.intensity = 0;
-      nightstandAccent.visible = false;
     } else {
-      nightstandAccent.visible = true;
-      if (isCandleLit) {
-        nightstandAccent.intensity = 0.22;
-      }
+      nightstandAccent.intensity = 0.22 * currentProfile.secondaryLightsScale;
     }
   };
 
   const update = (elapsed: number, dt: number) => {
-    // 1. Scroll windowpane rain texture smoothly downward
-    rainTex.offset.y = (rainTex.offset.y + dt * 0.42) % 1;
-    rainTex.offset.x = Math.sin(elapsed * 0.7) * 0.015;
+    // 1 & 2. Scroll windowpane rain texture & animate exterior rain streaks (100% skipped on potato)
+    if (currentProfile.rainEnabled && activeRainCount > 0) {
+      rainTex.offset.y = (rainTex.offset.y + dt * 0.42) % 1;
+      rainTex.offset.x = Math.sin(elapsed * 0.7) * 0.015;
 
-    // 2. Animate 3D exterior rain streaks diagonally down
-    const posAttr = rainGeom.getAttribute('position') as THREE.BufferAttribute;
-    const arr = posAttr.array as Float32Array;
-    for (let i = 0; i < activeRainCount; i++) {
-      const idx = i * 6;
-      const speed = 7.4 + rainSeeds[i] * 3.8;
-      arr[idx + 1] -= speed * dt;
-      arr[idx + 2] -= 1.8 * dt;
-      arr[idx + 4] = arr[idx + 1] - 0.34;
-      arr[idx + 5] = arr[idx + 2] - 0.085;
+      const posAttr = rainGeom.getAttribute('position') as THREE.BufferAttribute;
+      const arr = posAttr.array as Float32Array;
+      for (let i = 0; i < activeRainCount; i++) {
+        const idx = i * 6;
+        const speed = 7.4 + rainSeeds[i] * 3.8;
+        arr[idx + 1] -= speed * dt;
+        arr[idx + 2] -= 1.8 * dt;
+        arr[idx + 4] = arr[idx + 1] - 0.34;
+        arr[idx + 5] = arr[idx + 2] - 0.085;
 
-      if (arr[idx + 1] < winBottomY - 0.4) {
-        const resetY = winTopY + 0.65 + (i % 7) * 0.12;
-        const resetZ = ((rainSeeds[i] * 97.3 + elapsed * 0.1) % 1 - 0.5) * (winW + 1.4);
-        arr[idx + 1] = resetY;
-        arr[idx + 2] = resetZ;
-        arr[idx + 4] = resetY - 0.34;
-        arr[idx + 5] = resetZ - 0.085;
+        if (arr[idx + 1] < winBottomY - 0.4) {
+          const resetY = winTopY + 0.65 + (i % 7) * 0.12;
+          const resetZ = ((rainSeeds[i] * 97.3 + elapsed * 0.1) % 1 - 0.5) * (winW + 1.4);
+          arr[idx + 1] = resetY;
+          arr[idx + 2] = resetZ;
+          arr[idx + 4] = resetY - 0.34;
+          arr[idx + 5] = resetZ - 0.085;
+        }
       }
+      posAttr.needsUpdate = true;
     }
-    posAttr.needsUpdate = true;
 
     // 3. Subtle wind draft sway on curtains & exterior tree
     curtainLeft.rotation.z = Math.sin(elapsed * 1.45) * 0.018;
@@ -1982,7 +1987,10 @@ export function buildAct3OldManBedroom(hallwayGroup: THREE.Group): OldManBedroom
       const flicker = 0.92 + Math.sin(elapsed * 17.3) * 0.06 + Math.cos(elapsed * 29.1) * 0.04;
       candleFlame.scale.set(1, flicker, 1);
       candleFlame.rotation.z = Math.sin(elapsed * 11.4) * 0.08;
-      nightstandAccent.intensity = currentQuality === 'low' ? 0 : 0.22 * flicker;
+      nightstandAccent.intensity =
+        currentQuality === 'potato' || currentQuality === 'low'
+          ? 0
+          : 0.22 * currentProfile.secondaryLightsScale * flicker;
     } else if (candleSmokeGroup.visible) {
       for (let i = 0; i < smokeWisps.length; i++) {
         const wisp = smokeWisps[i];

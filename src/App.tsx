@@ -57,6 +57,8 @@ function loadPersistedSettings(): GameSettings {
     if (!parsed || typeof parsed !== 'object') return { ...DEFAULT_SETTINGS };
     const language: Language = parsed.language === 'en' ? 'en' : 'fa';
     const graphicsQuality: GraphicsQuality =
+      parsed.graphicsQuality === 'auto' ||
+      parsed.graphicsQuality === 'potato' ||
       parsed.graphicsQuality === 'low' ||
       parsed.graphicsQuality === 'medium' ||
       parsed.graphicsQuality === 'high'
@@ -156,6 +158,14 @@ const INITIAL_HUD: HudSnapshot = {
   endingFade: 0,
   endingChoiceVisible: false,
   endingVariant: null,
+  endingStats: {
+    playTimeSeconds: 0,
+    cluesCount: 0,
+    puzzlesSolvedCount: 0,
+    wrongAttempts: 0,
+  },
+  graphicsApplyProgress: null,
+  lowFpsNotice: false,
 };
 
 export default function App() {
@@ -411,6 +421,10 @@ export default function App() {
     engineRef.current?.takeInspectedItem();
   }, []);
 
+  const handleOpenCrimsonBook = useCallback(() => {
+    engineRef.current?.openCrimsonBookInInspection();
+  }, []);
+
   const handleCloseInspection = useCallback(() => {
     engineRef.current?.closeInspection();
   }, []);
@@ -532,6 +546,8 @@ export default function App() {
             sdhSubtitles: settings.sdhSubtitles,
             englishSubtitles: settings.englishSubtitles,
           }}
+          resolvedGraphicsQuality={hud.resolvedGraphicsQuality}
+          graphicsApplyProgress={hud.graphicsApplyProgress ?? null}
         />
       )}
 
@@ -558,6 +574,7 @@ export default function App() {
           onOpenInventoryItem={handleOpenInventoryItem}
           onDropInventoryItem={handleDropInventoryItem}
           onTakeInspected={handleTakeInspected}
+          onOpenCrimsonBook={handleOpenCrimsonBook}
           onCloseInspection={handleCloseInspection}
           onRotateInspection={handleRotateInspection}
           onCycleLantern={handleCycleLantern}

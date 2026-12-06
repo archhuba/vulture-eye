@@ -1,8 +1,9 @@
 import * as THREE from 'three';
+import { GRAPHICS_TIER_PROFILES } from './core/graphicsQuality';
 import { soundManager } from './core/soundManager';
 import type { AABB2D } from './roomBuilder';
 import type { ProceduralTexturePack } from './textures';
-import type { PropId } from './types';
+import type { PropId, ResolvedGraphicsQuality } from './types';
 import {
   createGrandfatherClockController,
   type GrandfatherClockController,
@@ -25,6 +26,18 @@ export interface KitchenRoomResult {
   setClockFocusActive: (active: boolean) => void;
   playClockSolvedAudio: () => void;
   setWaterDripAudioActive: (active: boolean) => void;
+  hasRadioCassetteTape: () => boolean;
+  setRadioCassetteInserted: (inserted: boolean) => void;
+  playRadioMorse: () => void;
+  stopRadioMorse: () => void;
+  isRadioMorsePlaying: () => boolean;
+  toggleContainer: (containerId: string) => { isOpen: boolean; kind: 'drawer' | 'cabinet' } | null;
+  isContainerOpen: (containerId: string) => boolean;
+  getOpenContainerIds: () => string[];
+  restoreOpenContainers: (openIds: readonly string[]) => void;
+  collectMorseGuide: () => boolean;
+  setMorseGuideCollected: (collected: boolean) => void;
+  isMorseGuideCollected: () => boolean;
   collectCrowbar: () => boolean;
   prySinkGrate: (
     hasCrowbar: boolean,
@@ -34,6 +47,7 @@ export interface KitchenRoomResult {
   collectStairwellKey: (sfxVolume: number, muted: boolean) => boolean;
   isInsideKitchen: (x: number, z: number) => boolean;
   pulseDrainKeyGlint: () => void;
+  setGraphicsQuality?: (quality: ResolvedGraphicsQuality) => void;
   update: (
     elapsed: number,
     dt: number,
@@ -223,35 +237,50 @@ function createKitchenNotebookTexture(
 
   ctx.strokeStyle = 'rgba(36, 29, 22, 0.42)';
   ctx.lineWidth = 3;
-  ctx.strokeRect(44, 78, 808, 872);
+  ctx.strokeRect(44, 62, 808, 900);
 
-  // Uniform faded dark ink, zero red highlights, scrambled Roman numerals I-XII
-  const entries: Array<{ roman: string; groups: string[] }> = [
-    { roman: 'VII', groups: ['--...'] },
-    { roman: 'III', groups: ['...--'] },
-    { roman: 'XI', groups: ['.----', '.----'] },
-    { roman: 'I', groups: ['.----'] },
-    { roman: 'IX', groups: ['----.'] },
-    { roman: 'V', groups: ['.....'] },
-    { roman: 'IV', groups: ['....-'] },
-    { roman: 'XII', groups: ['.----', '..---'] },
-    { roman: 'II', groups: ['..---'] },
-    { roman: 'VIII', groups: ['---..'] },
-    { roman: 'VI', groups: ['-....'] },
-    { roman: 'X', groups: ['.----', '-----'] },
+  const inkColor = 'rgba(34, 27, 21, 0.86)';
+  const faintInk = 'rgba(34, 27, 21, 0.48)';
+  ctx.fillStyle = inkColor;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = "700 32px 'Vazirmatn', 'IRANSans', 'Tahoma', sans-serif";
+  ctx.fillText('راهنمای کد مورس صوتی', 448, 108);
+
+  ctx.font = "600 22px 'Vazirmatn', 'IRANSans', 'Tahoma', sans-serif";
+  ctx.fillStyle = 'rgba(42, 33, 25, 0.78)';
+  ctx.fillText('نقطه ( · ) = بوق کوتاه     ·     خط‌تیره ( — ) = بوق بلند', 448, 152);
+
+  ctx.strokeStyle = 'rgba(36, 29, 22, 0.36)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(64, 184);
+  ctx.lineTo(832, 184);
+  ctx.stroke();
+
+  // Pure 0-9 audio Morse cipher reference (uniform dark ink, zero highlights/spoilers)
+  const entries: Array<{ digit: string; persian: string; code: string }> = [
+    { digit: '0', persian: '۰', code: '-----' },
+    { digit: '1', persian: '۱', code: '.----' },
+    { digit: '2', persian: '۲', code: '..---' },
+    { digit: '3', persian: '۳', code: '...--' },
+    { digit: '4', persian: '۴', code: '....-' },
+    { digit: '5', persian: '۵', code: '.....' },
+    { digit: '6', persian: '۶', code: '-....' },
+    { digit: '7', persian: '۷', code: '--...' },
+    { digit: '8', persian: '۸', code: '---..' },
+    { digit: '9', persian: '۹', code: '----.' },
   ];
 
-  const inkColor = 'rgba(34, 27, 21, 0.84)';
-  const faintInk = 'rgba(34, 27, 21, 0.45)';
   ctx.direction = 'ltr';
   ctx.textBaseline = 'middle';
 
-  const rowHeight = 132;
-  const startY = 166;
+  const rowHeight = 144;
+  const startY = 258;
 
   for (let i = 0; i < entries.length; i++) {
-    const col = i < 6 ? 0 : 1;
-    const row = i % 6;
+    const col = i < 5 ? 0 : 1;
+    const row = i % 5;
     const baseX = col === 0 ? 74 : 478;
     const cy = startY + row * rowHeight;
     const item = entries[i];
@@ -259,41 +288,41 @@ function createKitchenNotebookTexture(
     ctx.strokeStyle = faintInk;
     ctx.lineWidth = 1.4;
     ctx.beginPath();
-    ctx.moveTo(baseX - 8, cy + 56);
-    ctx.lineTo(baseX + 344, cy + 56);
+    ctx.moveTo(baseX - 8, cy + 62);
+    ctx.lineTo(baseX + 344, cy + 62);
     ctx.stroke();
 
-    ctx.font = "700 32px 'Georgia', 'Times New Roman', serif";
+    ctx.font = "700 36px 'Georgia', 'Times New Roman', serif";
     ctx.textAlign = 'left';
     ctx.fillStyle = inkColor;
-    ctx.fillText(item.roman, baseX, cy);
+    ctx.fillText(item.digit, baseX, cy);
+
+    ctx.font = "700 30px 'Vazirmatn', 'Tahoma', sans-serif";
+    ctx.fillStyle = 'rgba(42, 33, 25, 0.72)';
+    ctx.fillText(`(${item.persian})`, baseX + 34, cy + 1);
 
     ctx.fillStyle = faintInk;
-    ctx.fillRect(baseX + 76, cy - 1.5, 16, 3);
+    ctx.fillRect(baseX + 96, cy - 1.5, 16, 3);
 
     ctx.fillStyle = inkColor;
-    let cursorX = baseX + 108;
-    const drawOnTwoRows = item.groups.length > 1;
-
-    for (let gIdx = 0; gIdx < item.groups.length; gIdx++) {
-      const code = item.groups[gIdx];
-      const drawY = drawOnTwoRows ? (gIdx === 0 ? cy - 16 : cy + 16) : cy;
-      let gx = drawOnTwoRows ? baseX + 114 : cursorX;
-
-      for (let c = 0; c < code.length; c++) {
-        if (code[c] === '.') {
-          ctx.beginPath();
-          ctx.arc(gx + 5, drawY, 5.2, 0, Math.PI * 2);
-          ctx.fill();
-          gx += 19;
-        } else {
-          ctx.fillRect(gx, drawY - 3.2, 24, 6.4);
-          gx += 32;
-        }
+    let gx = baseX + 128;
+    for (let c = 0; c < item.code.length; c++) {
+      if (item.code[c] === '.') {
+        ctx.beginPath();
+        ctx.arc(gx + 6, cy, 6, 0, Math.PI * 2);
+        ctx.fill();
+        gx += 24;
+      } else {
+        ctx.fillRect(gx, cy - 3.6, 26, 7.2);
+        gx += 36;
       }
-      cursorX = gx + 12;
     }
   }
+
+  ctx.fillStyle = 'rgba(42, 33, 25, 0.72)';
+  ctx.textAlign = 'center';
+  ctx.font = "600 18px 'Georgia', serif";
+  ctx.fillText('DOT ( · ) = SHORT BEEP   ·   DASH ( — ) = LONG BEEP', 448, 926);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -337,14 +366,27 @@ export function buildAct2Kitchen(textures: ProceduralTexturePack): KitchenRoomRe
   }
   interface SlidingDrawerAnimator {
     group: THREE.Group;
+    axis: 'x' | 'z';
     dir: number;
-    baseZ: number;
-    restZ: number;
+    basePos: number;
     phaseOffset: number;
     maxPull: number;
   }
+  interface InteractiveKitchenContainer {
+    id: string;
+    kind: 'drawer' | 'cabinet';
+    isOpen: boolean;
+    openProgress: number;
+    soundTarget: THREE.Object3D;
+    applyTransform: (ratio: number) => void;
+  }
   const cabinetDoorAnimators: HingedDoorAnimator[] = [];
   const drawerAnimators: SlidingDrawerAnimator[] = [];
+  const interactiveContainers = new Map<string, InteractiveKitchenContainer>();
+  const MORSE_DRAWER_ID = 'west_n_drawer_2';
+  let morseGuideCollected = false;
+  let morseSheetGroupRef: THREE.Group | null = null;
+  let morseProxyRef: THREE.Mesh | null = null;
 
   // ── Shared Kitchen PBR Materials ──────────────────────────────────────────
   const floorTileMat = new THREE.MeshStandardMaterial({
@@ -544,21 +586,200 @@ export function buildAct2Kitchen(textures: ProceduralTexturePack): KitchenRoomRe
   cabRunGroup.position.set(MIN_X, FLOOR_Y, 0);
   kitchenGroup.add(cabRunGroup);
 
-  // Left & Right base cabinets flanking the sink basin
-  const buildBaseCabinet = (zCenter: number, lenZ: number) => {
+  // Dark interior cavity wood material for opened drawers & cabinets
+  const cavityWoodMat = new THREE.MeshStandardMaterial({
+    color: 0x221912,
+    roughness: 0.94,
+    metalness: 0.02,
+  });
+
+  // Left & Right base cabinets flanking the sink basin (each has 2 top counter drawers + 2 lower hinged cabinets)
+  const buildBaseCabinet = (zCenter: number, lenZ: number, sectionTag: 'west_n' | 'west_s') => {
     const g = new THREE.Group();
     g.position.set(0.36, 0, zCenter);
 
-    const body = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.86, lenZ), cabinetWoodMat);
-    body.position.y = 0.43;
-    g.add(body);
+    // Hollow wooden carcass so opening drawers & lower doors reveals authentic dark interiors
+    const backWall = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.86, lenZ), cavityWoodMat);
+    backWall.position.set(-0.33, 0.43, 0);
+    g.add(backWall);
+
+    [-1, 1].forEach((s) => {
+      const sideWall = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.86, 0.045), cabinetWoodMat);
+      sideWall.position.set(0, 0.43, s * (lenZ * 0.5 - 0.0225));
+      g.add(sideWall);
+    });
+
+    const centerDivider = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.84, 0.036), cavityWoodMat);
+    centerDivider.position.set(-0.01, 0.42, 0);
+    g.add(centerDivider);
+
+    const plinthFloor = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.08, lenZ - 0.04), cavityWoodMat);
+    plinthFloor.position.set(0, 0.04, 0);
+    g.add(plinthFloor);
+
+    const drawerBayFloor = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.03, lenZ - 0.04), cavityWoodMat);
+    drawerBayFloor.position.set(0, 0.655, 0);
+    g.add(drawerBayFloor);
+
+    const lowerMidShelf = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.024, lenZ - 0.08), cabinetWoodMat);
+    lowerMidShelf.position.set(-0.03, 0.36, 0);
+    g.add(lowerMidShelf);
+
+    // Minor atmospheric non-puzzle props inside a couple of lower cabinets
+    if (sectionTag === 'west_n') {
+      const jar = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.06, 0.16, 12), dustyGlassMat);
+      jar.position.set(-0.08, 0.452, -0.38);
+      g.add(jar);
+      const jarLid = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.058, 0.02, 12), rustIronMat);
+      jarLid.position.set(-0.08, 0.54, -0.38);
+      g.add(jarLid);
+    } else {
+      const tin = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.052, 0.13, 12), copperMat);
+      tin.position.set(-0.06, 0.145, 0.36);
+      g.add(tin);
+    }
 
     const top = new THREE.Mesh(new THREE.BoxGeometry(0.74, 0.045, lenZ + 0.02), stoneCounterMat);
     top.position.y = 0.882;
     g.add(top);
 
-    // Hinged recessed cabinet doors & brass pulls (animated during Climax Surge)
-    const doorCount = Math.max(1, Math.round(lenZ / 0.65));
+    // 2 Top Interactive Sliding Counter Drawers per base cabinet (starting CLOSED)
+    const drawerCount = 2;
+    const drawerW = (lenZ - 0.14) / drawerCount;
+    for (let i = 0; i < drawerCount; i++) {
+      const dz = i === 0 ? -lenZ * 0.25 : lenZ * 0.25;
+      const drawerId = `${sectionTag}_drawer_${i + 1}`;
+      const baseX = 0.355;
+      const pullDist = 0.34;
+
+      const drawerGroup = new THREE.Group();
+      drawerGroup.position.set(baseX, 0.758, dz);
+      g.add(drawerGroup);
+
+      // Hollow open-topped wooden tray extending inward (-X)
+      const innerW = drawerW - 0.06;
+      const trayBottom = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.014, innerW), cabinetWoodMat);
+      trayBottom.position.set(-0.18, -0.056, 0);
+      drawerGroup.add(trayBottom);
+
+      const traySideL = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.105, 0.016), cabinetWoodMat);
+      traySideL.position.set(-0.18, -0.008, -innerW * 0.5 + 0.008);
+      drawerGroup.add(traySideL);
+
+      const traySideR = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.105, 0.016), cabinetWoodMat);
+      traySideR.position.set(-0.18, -0.008, innerW * 0.5 - 0.008);
+      drawerGroup.add(traySideR);
+
+      const trayBack = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.105, innerW - 0.02), cabinetWoodMat);
+      trayBack.position.set(-0.352, -0.008, 0);
+      drawerGroup.add(trayBack);
+
+      const face = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.155, drawerW), darkWalnutMat);
+      drawerGroup.add(face);
+
+      const handle = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.007, 0.007, 0.1, 8),
+        tarnishedBrassMat,
+      );
+      handle.rotation.x = Math.PI / 2;
+      handle.position.set(0.02, 0, 0);
+      drawerGroup.add(handle);
+
+      // Tight front-face raycast proxy so open interior stays unobstructed for items inside
+      const drawerProxy = new THREE.Mesh(
+        new THREE.BoxGeometry(0.075, 0.16, drawerW - 0.02),
+        new THREE.MeshBasicMaterial({ visible: false }),
+      );
+      drawerProxy.position.set(0.025, 0, 0);
+      registerPropTarget(drawerProxy, 'kitchen_drawer');
+      drawerProxy.userData.kitchenContainerId = drawerId;
+      drawerGroup.add(drawerProxy);
+      interactables.push(drawerProxy);
+
+      // Relocated Collectable Morse Code Cipher Sheet hidden ONLY inside west_n_drawer_2!
+      if (drawerId === MORSE_DRAWER_ID) {
+        const notebookTex = createKitchenNotebookTexture(localTextures);
+        const morseSheetGroup = new THREE.Group();
+        morseSheetGroup.position.set(-0.165, -0.044, 0.01);
+        morseSheetGroup.rotation.y = Math.PI / 2 - 0.08;
+        morseSheetGroup.visible = false;
+        drawerGroup.add(morseSheetGroup);
+        morseSheetGroupRef = morseSheetGroup;
+
+        const sheetBacking = new THREE.Mesh(
+          new THREE.BoxGeometry(0.21, 0.004, 0.24),
+          new THREE.MeshStandardMaterial({ color: 0xb9aa8c, roughness: 0.9, metalness: 0.0 }),
+        );
+        sheetBacking.position.y = -0.002;
+        morseSheetGroup.add(sheetBacking);
+
+        const morseGeo = new THREE.PlaneGeometry(0.205, 0.235, 6, 8);
+        const mPos = morseGeo.attributes.position;
+        for (let k = 0; k < mPos.count; k++) {
+          const px = mPos.getX(k);
+          const py = mPos.getY(k);
+          mPos.setZ(k, Math.sin(px * 16) * 0.0014 + Math.cos(py * 12) * 0.0014);
+        }
+        morseGeo.computeVertexNormals();
+
+        const morseMat = new THREE.MeshStandardMaterial({
+          map: notebookTex,
+          roughness: 0.88,
+          metalness: 0.0,
+          emissive: new THREE.Color(0x282015),
+          emissiveMap: notebookTex,
+          emissiveIntensity: 0.16,
+        });
+        const morseMesh = new THREE.Mesh(morseGeo, morseMat);
+        morseMesh.rotation.x = -Math.PI / 2;
+        morseMesh.position.y = 0.002;
+        morseSheetGroup.add(morseMesh);
+
+        const morseProxy = new THREE.Mesh(
+          new THREE.BoxGeometry(0.27, 0.18, 0.3),
+          new THREE.MeshBasicMaterial({ visible: false }),
+        );
+        morseProxy.position.set(0, 0.06, 0);
+        registerPropTarget(morseProxy, 'kitchen_morse_chart');
+        morseProxy.userData.lockedByPuzzle = true;
+        morseSheetGroup.add(morseProxy);
+        interactables.push(morseProxy);
+        morseProxyRef = morseProxy;
+      } else if (drawerId === 'west_s_drawer_1') {
+        // Minor non-puzzle decorative wooden rolling pin inside one empty drawer
+        const pinBody = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.022, 0.022, 0.28, 10),
+          butcherTopMat,
+        );
+        pinBody.rotation.x = Math.PI / 2;
+        pinBody.rotation.z = 0.14;
+        pinBody.position.set(-0.17, -0.028, 0.02);
+        drawerGroup.add(pinBody);
+      }
+
+      drawerAnimators.push({
+        group: drawerGroup,
+        axis: 'x',
+        dir: 1,
+        basePos: baseX,
+        phaseOffset: (zCenter + i * 0.65) * 1.1,
+        maxPull: 0.24,
+      });
+
+      interactiveContainers.set(drawerId, {
+        id: drawerId,
+        kind: 'drawer',
+        isOpen: false,
+        openProgress: 0,
+        soundTarget: drawerGroup,
+        applyTransform: (ratio) => {
+          drawerGroup.position.x = baseX + ratio * pullDist;
+        },
+      });
+    }
+
+    // 2 Lower Interactive Hinged Cabinet Doors beneath the counter drawers (starting CLOSED)
+    const doorCount = 2;
     const doorW = (lenZ - 0.08 * (doorCount + 1)) / doorCount;
     for (let i = 0; i < doorCount; i++) {
       const dz = -lenZ * 0.5 + 0.08 + doorW * 0.5 + i * (doorW + 0.08);
@@ -566,56 +787,93 @@ export function buildAct2Kitchen(textures: ProceduralTexturePack): KitchenRoomRe
       const hingeZ = dz + (isLeftHinge ? -doorW * 0.5 : doorW * 0.5);
       const localDoorZ = isLeftHinge ? doorW * 0.5 : -doorW * 0.5;
       const localHandleZ = isLeftHinge ? doorW - 0.09 : -(doorW - 0.09);
+      const cabId = `${sectionTag}_cab_${i + 1}`;
+      const openSign = isLeftHinge ? 1 : -1;
 
       const doorPivot = new THREE.Group();
       doorPivot.position.set(0.355, 0, hingeZ);
       g.add(doorPivot);
 
       const panel = new THREE.Mesh(
-        new THREE.BoxGeometry(0.024, 0.68, doorW),
+        new THREE.BoxGeometry(0.024, 0.56, doorW),
         darkWalnutMat,
       );
-      panel.position.set(0, 0.44, localDoorZ);
+      panel.position.set(0, 0.365, localDoorZ);
       doorPivot.add(panel);
 
       const handle = new THREE.Mesh(
         new THREE.CylinderGeometry(0.008, 0.008, 0.085, 8),
         tarnishedBrassMat,
       );
-      handle.position.set(0.02, 0.56, localHandleZ);
+      handle.position.set(0.02, 0.48, localHandleZ);
       doorPivot.add(handle);
+
+      const cabProxy = new THREE.Mesh(
+        new THREE.BoxGeometry(0.075, 0.57, doorW - 0.02),
+        new THREE.MeshBasicMaterial({ visible: false }),
+      );
+      cabProxy.position.set(0.02, 0.365, localDoorZ);
+      registerPropTarget(cabProxy, 'kitchen_cabinet');
+      cabProxy.userData.kitchenContainerId = cabId;
+      doorPivot.add(cabProxy);
+      interactables.push(cabProxy);
 
       cabinetDoorAnimators.push({
         pivot: doorPivot,
         baseRotY: 0,
-        openSign: isLeftHinge ? 1 : -1,
+        openSign,
         phaseOffset: (zCenter + i * 0.7) * 1.15,
         maxOpen: 0.78,
+      });
+
+      interactiveContainers.set(cabId, {
+        id: cabId,
+        kind: 'cabinet',
+        isOpen: false,
+        openProgress: 0,
+        soundTarget: doorPivot,
+        applyTransform: (ratio) => {
+          doorPivot.rotation.y = openSign * ratio * 1.42;
+        },
       });
     }
 
     cabRunGroup.add(g);
   };
 
-  buildBaseCabinet(-17.28, 1.56);
-  buildBaseCabinet(-14.52, 1.56);
+  buildBaseCabinet(-17.28, 1.56, 'west_n');
+  buildBaseCabinet(-14.52, 1.56, 'west_s');
 
-  // Under-sink cabinet base + Recessed Rusted Cast-Iron Sink Basin (Z: -16.5 .. -15.3)
+  // Under-sink hollow cabinet base + Recessed Rusted Cast-Iron Sink Basin (Z: -16.5 .. -15.3)
   const sinkGroup = new THREE.Group();
   sinkGroup.position.set(0.36, 0, sinkCenterZ);
   cabRunGroup.add(sinkGroup);
 
-  const underSink = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.64, 1.18), cabinetWoodMat);
-  underSink.position.y = 0.32;
-  sinkGroup.add(underSink);
+  const underSinkBack = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.64, 1.18), cavityWoodMat);
+  underSinkBack.position.set(-0.32, 0.32, 0);
+  sinkGroup.add(underSinkBack);
+  const underSinkFloor = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.06, 1.14), cavityWoodMat);
+  underSinkFloor.position.set(0, 0.03, 0);
+  sinkGroup.add(underSinkFloor);
+  [-0.57, 0.57].forEach((sz) => {
+    const side = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.64, 0.04), cabinetWoodMat);
+    side.position.set(0, 0.32, sz);
+    sinkGroup.add(side);
+  });
+  // Rusted under-sink drain pipe visible when opening the twin under-sink doors
+  const underPipe = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.6, 10), rustIronMat);
+  underPipe.position.set(0.02, 0.34, 0);
+  sinkGroup.add(underPipe);
 
-  // Hinged under-sink recessed twin doors
+  // Interactive hinged under-sink recessed twin doors (starting CLOSED)
   [-0.27, 0.27].forEach((dz, idx) => {
     const isLeftHinge = dz < 0;
     const doorW = 0.48;
     const hingeZ = dz + (isLeftHinge ? -doorW * 0.5 : doorW * 0.5);
     const localDoorZ = isLeftHinge ? doorW * 0.5 : -doorW * 0.5;
     const localKnobZ = isLeftHinge ? doorW - 0.08 : -(doorW - 0.08);
+    const cabId = idx === 0 ? 'sink_cab_left' : 'sink_cab_right';
+    const openSign = isLeftHinge ? 1 : -1;
 
     const doorPivot = new THREE.Group();
     doorPivot.position.set(0.345, 0, hingeZ);
@@ -628,12 +886,33 @@ export function buildAct2Kitchen(textures: ProceduralTexturePack): KitchenRoomRe
     knob.position.set(0.02, 0.44, localKnobZ);
     doorPivot.add(knob);
 
+    const cabProxy = new THREE.Mesh(
+      new THREE.BoxGeometry(0.075, 0.52, doorW - 0.02),
+      new THREE.MeshBasicMaterial({ visible: false }),
+    );
+    cabProxy.position.set(0.02, 0.32, localDoorZ);
+    registerPropTarget(cabProxy, 'kitchen_cabinet');
+    cabProxy.userData.kitchenContainerId = cabId;
+    doorPivot.add(cabProxy);
+    interactables.push(cabProxy);
+
     cabinetDoorAnimators.push({
       pivot: doorPivot,
       baseRotY: 0,
-      openSign: isLeftHinge ? 1 : -1,
+      openSign,
       phaseOffset: 0.95 + idx * 1.4,
       maxOpen: 0.85,
+    });
+
+    interactiveContainers.set(cabId, {
+      id: cabId,
+      kind: 'cabinet',
+      isOpen: false,
+      openProgress: 0,
+      soundTarget: doorPivot,
+      applyTransform: (ratio) => {
+        doorPivot.rotation.y = openSign * ratio * 1.38;
+      },
     });
   });
 
@@ -833,16 +1112,40 @@ export function buildAct2Kitchen(textures: ProceduralTexturePack): KitchenRoomRe
   sinkGroup.add(sinkProxy);
   interactables.push(sinkProxy);
 
-  // Upper Hanging Wooden Cabinets along West Wall
-  [-17.28, -14.52].forEach((cz) => {
+  // Upper Hanging Wooden Cabinets along West Wall (hollow carcasses + interactive glass doors, starting CLOSED)
+  [
+    { cz: -17.28, tag: 'upper_cab_n' },
+    { cz: -14.52, tag: 'upper_cab_s' },
+  ].forEach(({ cz, tag }) => {
     const upperCab = new THREE.Group();
     upperCab.position.set(0.22, 1.72, cz);
 
-    const box = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.86, 1.48), cabinetWoodMat);
-    box.position.y = 0.43;
-    upperCab.add(box);
+    const uBack = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.86, 1.48), cavityWoodMat);
+    uBack.position.set(-0.195, 0.43, 0);
+    upperCab.add(uBack);
+    const uBottom = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.036, 1.48), cabinetWoodMat);
+    uBottom.position.set(0, 0.018, 0);
+    upperCab.add(uBottom);
+    const uTop = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.036, 1.48), cabinetWoodMat);
+    uTop.position.set(0, 0.842, 0);
+    upperCab.add(uTop);
+    const uMidShelf = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.024, 1.4), cabinetWoodMat);
+    uMidShelf.position.set(-0.02, 0.42, 0);
+    upperCab.add(uMidShelf);
+    [-0.72, 0.72].forEach((uz) => {
+      const uSide = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.86, 0.04), cabinetWoodMat);
+      uSide.position.set(0, 0.43, uz);
+      upperCab.add(uSide);
+    });
 
-    // Crown trim & dusty glass twin doors
+    // Atmospheric dusty stoneware bowl inside one upper cabinet
+    if (tag === 'upper_cab_n') {
+      const bowl = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.055, 0.06, 14), stoneCounterMat);
+      bowl.position.set(-0.02, 0.066, -0.32);
+      upperCab.add(bowl);
+    }
+
+    // Crown trim & interactive dusty glass twin doors
     const crown = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.06, 1.54), darkWalnutMat);
     crown.position.y = 0.88;
     upperCab.add(crown);
@@ -853,6 +1156,8 @@ export function buildAct2Kitchen(textures: ProceduralTexturePack): KitchenRoomRe
       const hingeZ = dz + (isLeftHinge ? -doorW * 0.5 : doorW * 0.5);
       const localDoorZ = isLeftHinge ? doorW * 0.5 : -doorW * 0.5;
       const localPullZ = isLeftHinge ? doorW - 0.06 : -(doorW - 0.06);
+      const cabId = `${tag}_${idx + 1}`;
+      const openSign = isLeftHinge ? 1 : -1;
 
       const doorPivot = new THREE.Group();
       doorPivot.position.set(0.215, 0, hingeZ);
@@ -871,12 +1176,33 @@ export function buildAct2Kitchen(textures: ProceduralTexturePack): KitchenRoomRe
       pull.position.set(0.016, 0.32, localPullZ);
       doorPivot.add(pull);
 
+      const upperProxy = new THREE.Mesh(
+        new THREE.BoxGeometry(0.07, 0.68, doorW - 0.02),
+        new THREE.MeshBasicMaterial({ visible: false }),
+      );
+      upperProxy.position.set(0.02, 0.43, localDoorZ);
+      registerPropTarget(upperProxy, 'kitchen_cabinet');
+      upperProxy.userData.kitchenContainerId = cabId;
+      doorPivot.add(upperProxy);
+      interactables.push(upperProxy);
+
       cabinetDoorAnimators.push({
         pivot: doorPivot,
         baseRotY: 0,
-        openSign: isLeftHinge ? 1 : -1,
+        openSign,
         phaseOffset: 2.1 + (cz + idx * 0.6),
         maxOpen: 0.92,
+      });
+
+      interactiveContainers.set(cabId, {
+        id: cabId,
+        kind: 'cabinet',
+        isOpen: false,
+        openProgress: 0,
+        soundTarget: doorPivot,
+        applyTransform: (ratio) => {
+          doorPivot.rotation.y = openSign * ratio * 1.35;
+        },
       });
     });
     cabRunGroup.add(upperCab);
@@ -912,85 +1238,47 @@ export function buildAct2Kitchen(textures: ProceduralTexturePack): KitchenRoomRe
   cApron.position.y = cH - 0.14;
   counterGroup.add(cApron);
 
-  // Four sliding counter drawers (South-West drawer #0 starts ajar holding the Old Notebook; all slam in Climax Surge)
+  // Four interactive center table drawers (ALL start CLOSED; Morse sheet relocated to west counter drawer)
   [
-    { x: -0.48, dir: 1, phase: 0.25 },
-    { x: 0.48, dir: 1, phase: 1.55 },
-    { x: -0.48, dir: -1, phase: 0.9 },
-    { x: 0.48, dir: -1, phase: 2.15 },
-  ].forEach((dCfg, idx) => {
+    { id: 'island_drawer_sw', x: -0.48, dir: 1, phase: 0.25 },
+    { id: 'island_drawer_se', x: 0.48, dir: 1, phase: 1.55 },
+    { id: 'island_drawer_nw', x: -0.48, dir: -1, phase: 0.9 },
+    { id: 'island_drawer_ne', x: 0.48, dir: -1, phase: 2.15 },
+  ].forEach((dCfg) => {
     const baseClosedZ = dCfg.dir * (cD * 0.5 - 0.068);
-    const restZ = idx === 0 ? baseClosedZ + dCfg.dir * 0.26 : baseClosedZ;
+    const pullDist = 0.28;
     const drawerGroup = new THREE.Group();
-    drawerGroup.position.set(dCfg.x, cH - 0.14, restZ);
+    drawerGroup.position.set(dCfg.x, cH - 0.14, baseClosedZ);
     counterGroup.add(drawerGroup);
 
-    if (idx === 0) {
-      // Open-topped hollow wooden drawer tray so the Old Notebook sits visibly inside
-      const trayBottom = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.014, 0.3), cabinetWoodMat);
-      trayBottom.position.set(0, -0.044, -0.15);
-      drawerGroup.add(trayBottom);
+    // Open-topped hollow wooden drawer tray (all center table drawers are empty / minor clutter only)
+    const trayDepth = 0.26;
+    const inwardZ = -dCfg.dir * (trayDepth * 0.5);
+    const trayBottom = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.014, trayDepth), cabinetWoodMat);
+    trayBottom.position.set(0, -0.044, inwardZ);
+    drawerGroup.add(trayBottom);
 
-      const trayLeft = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.095, 0.3), cabinetWoodMat);
-      trayLeft.position.set(-0.332, -0.002, -0.15);
-      drawerGroup.add(trayLeft);
+    const trayLeft = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.095, trayDepth), cabinetWoodMat);
+    trayLeft.position.set(-0.332, -0.002, inwardZ);
+    drawerGroup.add(trayLeft);
 
-      const trayRight = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.095, 0.3), cabinetWoodMat);
-      trayRight.position.set(0.332, -0.002, -0.15);
-      drawerGroup.add(trayRight);
+    const trayRight = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.095, trayDepth), cabinetWoodMat);
+    trayRight.position.set(0.332, -0.002, inwardZ);
+    drawerGroup.add(trayRight);
 
-      const trayBack = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.095, 0.016), cabinetWoodMat);
-      trayBack.position.set(0, -0.002, -0.292);
-      drawerGroup.add(trayBack);
+    const trayBack = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.095, 0.016), cabinetWoodMat);
+    trayBack.position.set(0, -0.002, -dCfg.dir * (trayDepth - 0.008));
+    drawerGroup.add(trayBack);
 
-      // Old Notebook tucked cleanly inside the openable drawer (slides with drawerGroup)
-      const notebookTex = createKitchenNotebookTexture(localTextures);
-      const morseSheetGroup = new THREE.Group();
-      morseSheetGroup.position.set(0.02, -0.03, -0.135);
-      morseSheetGroup.rotation.y = 0.12;
-      drawerGroup.add(morseSheetGroup);
-
-      const nbCover = new THREE.Mesh(
-        new THREE.BoxGeometry(0.215, 0.01, 0.245),
-        new THREE.MeshStandardMaterial({ color: 0x2a1d14, roughness: 0.84, metalness: 0.06 }),
-      );
-      nbCover.position.y = -0.004;
-      morseSheetGroup.add(nbCover);
-
-      const morseGeo = new THREE.PlaneGeometry(0.2, 0.23, 6, 8);
-      const mPos = morseGeo.attributes.position;
-      for (let i = 0; i < mPos.count; i++) {
-        const x = mPos.getX(i);
-        const y = mPos.getY(i);
-        mPos.setZ(i, Math.sin(x * 16) * 0.0015 + Math.cos(y * 12) * 0.0015);
-      }
-      morseGeo.computeVertexNormals();
-
-      const morseMat = new THREE.MeshStandardMaterial({
-        map: notebookTex,
-        roughness: 0.88,
-        metalness: 0.0,
-        emissive: new THREE.Color(0x282015),
-        emissiveMap: notebookTex,
-        emissiveIntensity: 0.14,
-      });
-      const morseMesh = new THREE.Mesh(morseGeo, morseMat);
-      morseMesh.rotation.x = -Math.PI / 2;
-      morseMesh.position.y = 0.003;
-      morseSheetGroup.add(morseMesh);
-
-      const morseProxy = new THREE.Mesh(
-        new THREE.BoxGeometry(0.42, 0.22, 0.34),
-        new THREE.MeshBasicMaterial({ visible: false }),
-      );
-      morseProxy.position.set(0, 0.05, 0.02);
-      registerPropTarget(morseProxy, 'kitchen_morse_chart');
-      morseSheetGroup.add(morseProxy);
-      interactables.push(morseProxy);
-    } else {
-      const tray = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.102, 0.26), cabinetWoodMat);
-      tray.position.z = -dCfg.dir * 0.13;
-      drawerGroup.add(tray);
+    // Tiny non-puzzle decorative rusted spoon inside one island drawer
+    if (dCfg.id === 'island_drawer_se') {
+      const spoonHandle = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.004, 0.012), rustIronMat);
+      spoonHandle.position.set(0.06, -0.032, inwardZ);
+      spoonHandle.rotation.y = 0.28;
+      drawerGroup.add(spoonHandle);
+      const spoonBowl = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.014, 0.005, 10), rustIronMat);
+      spoonBowl.position.set(-0.015, -0.032, inwardZ + 0.02);
+      drawerGroup.add(spoonBowl);
     }
 
     const face = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.115, 0.02), darkWalnutMat);
@@ -1004,13 +1292,34 @@ export function buildAct2Kitchen(textures: ProceduralTexturePack): KitchenRoomRe
     pull.position.z = dCfg.dir * 0.016;
     drawerGroup.add(pull);
 
+    const islandDrawerProxy = new THREE.Mesh(
+      new THREE.BoxGeometry(0.72, 0.135, 0.08),
+      new THREE.MeshBasicMaterial({ visible: false }),
+    );
+    islandDrawerProxy.position.set(0, 0, dCfg.dir * 0.025);
+    registerPropTarget(islandDrawerProxy, 'kitchen_drawer');
+    islandDrawerProxy.userData.kitchenContainerId = dCfg.id;
+    drawerGroup.add(islandDrawerProxy);
+    interactables.push(islandDrawerProxy);
+
     drawerAnimators.push({
       group: drawerGroup,
+      axis: 'z',
       dir: dCfg.dir,
-      baseZ: baseClosedZ,
-      restZ,
+      basePos: baseClosedZ,
       phaseOffset: dCfg.phase,
       maxPull: 0.26,
+    });
+
+    interactiveContainers.set(dCfg.id, {
+      id: dCfg.id,
+      kind: 'drawer',
+      isOpen: false,
+      openProgress: 0,
+      soundTarget: drawerGroup,
+      applyTransform: (ratio) => {
+        drawerGroup.position.z = baseClosedZ + dCfg.dir * ratio * pullDist;
+      },
     });
   });
 
@@ -1050,11 +1359,17 @@ export function buildAct2Kitchen(textures: ProceduralTexturePack): KitchenRoomRe
     maxZ: counterZ + cD * 0.5 + 0.04,
   });
 
-  // ── 3A. Old Dead Antique Tube Radio on Counter (Right side) ──
+  // ── 3A. Interactive Antique Table Radio-Cassette on Counter (Right side) ──
   const radioGroup = new THREE.Group();
   radioGroup.position.set(0.68, cH, -0.04);
   radioGroup.rotation.y = -0.34;
   counterGroup.add(radioGroup);
+
+  // 3D spatial audio anchor directly at the radio's speaker grille for morse_0930.mp3
+  const radioAudioAnchor = new THREE.Object3D();
+  radioAudioAnchor.name = 'KitchenRadioAudioAnchor';
+  radioAudioAnchor.position.set(-0.075, 0.145, 0.12);
+  radioGroup.add(radioAudioAnchor);
 
   const bakeliteMat = new THREE.MeshStandardMaterial({
     color: 0x2f1d14,
@@ -1082,25 +1397,45 @@ export function buildAct2Kitchen(textures: ProceduralTexturePack): KitchenRoomRe
     radioGroup.add(slat);
   }
 
-  // Dead unlit frequency dial window
+  // Frequency dial window (subtly glows warm amber when cassette tape plays)
   const dialFrame = new THREE.Mesh(new THREE.BoxGeometry(0.135, 0.075, 0.012), tarnishedBrassMat);
-  dialFrame.position.set(0.115, 0.165, 0.11);
+  dialFrame.position.set(0.115, 0.18, 0.11);
   radioGroup.add(dialFrame);
-  const dialGlass = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.118, 0.058),
-    new THREE.MeshStandardMaterial({ color: 0x1d201c, roughness: 0.28, metalness: 0.15 }),
-  );
-  dialGlass.position.set(0.115, 0.165, 0.117);
+  const radioDialMat = new THREE.MeshStandardMaterial({
+    color: 0x1d201c,
+    emissive: new THREE.Color(0xcf8430),
+    emissiveIntensity: 0,
+    roughness: 0.28,
+    metalness: 0.15,
+  });
+  const dialGlass = new THREE.Mesh(new THREE.PlaneGeometry(0.118, 0.058), radioDialMat);
+  dialGlass.position.set(0.115, 0.18, 0.117);
   radioGroup.add(dialGlass);
+
+  // Cassette tape deck slot bay on front-right panel + inserted tape indicator plate
+  const deckSlotFrame = new THREE.Mesh(
+    new THREE.BoxGeometry(0.132, 0.052, 0.012),
+    new THREE.MeshStandardMaterial({ color: 0x161413, roughness: 0.72, metalness: 0.2 }),
+  );
+  deckSlotFrame.position.set(0.115, 0.106, 0.109);
+  radioGroup.add(deckSlotFrame);
+
+  const insertedCassetteMesh = new THREE.Mesh(
+    new THREE.BoxGeometry(0.112, 0.034, 0.014),
+    new THREE.MeshStandardMaterial({ color: 0xcab998, roughness: 0.78, metalness: 0.06 }),
+  );
+  insertedCassetteMesh.position.set(0.115, 0.106, 0.113);
+  insertedCassetteMesh.visible = false;
+  radioGroup.add(insertedCassetteMesh);
 
   // Dual Bakelite/brass tuning knobs
   [0.075, 0.155].forEach((kx) => {
     const knob = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.02, 0.022, 0.022, 14),
+      new THREE.CylinderGeometry(0.018, 0.02, 0.022, 14),
       tarnishedBrassMat,
     );
     knob.rotation.x = Math.PI / 2;
-    knob.position.set(kx, 0.072, 0.118);
+    knob.position.set(kx, 0.054, 0.118);
     radioGroup.add(knob);
   });
 
@@ -1113,7 +1448,7 @@ export function buildAct2Kitchen(textures: ProceduralTexturePack): KitchenRoomRe
   radioGroup.add(radioProxy);
   interactables.push(radioProxy);
 
-  // ── 4. North Wall: Interactive Antique Grandfather Clock (12:00 -> Iron Crowbar) ──
+  // ── 4. North Wall: Interactive Antique Grandfather Clock (09:30 -> Iron Crowbar) ──
   const clockPuzzle = createGrandfatherClockController(3, 25);
   const sinkPuzzle = createSinkDrainController();
   const clockX = 4.5;
@@ -1677,6 +2012,7 @@ export function buildAct2Kitchen(textures: ProceduralTexturePack): KitchenRoomRe
 
   // ── Runtime State & Update Loop ──────────────────────────────────────────
   let kitchenDisposed = false;
+  let volumetricEnabled = true;
   let dripTimer = 0.9;
   let dropFalling = false;
   let dropY = 1.14;
@@ -1688,6 +2024,15 @@ export function buildAct2Kitchen(textures: ProceduralTexturePack): KitchenRoomRe
   let wasSurgeActive = false;
   let lastSfxVolume = 0.85;
   let lastMuted = false;
+
+  const setGraphicsQuality = (quality: ResolvedGraphicsQuality) => {
+    if (kitchenDisposed) return;
+    const profile = GRAPHICS_TIER_PROFILES[quality];
+    volumetricEnabled = profile.volumetricEnabled;
+    bulbHalo.visible = volumetricEnabled;
+    dampFillLight.visible = true;
+    dampFillLight.intensity = 0.34 * profile.secondaryLightsScale;
+  };
 
   // Stagger schedule (100ms–180ms intervals across erratic room-wide permutation) for cabinet slams
   const errCabinetOrder = [0, 6, 4, 2, 8, 10, 1, 7, 5, 3, 9];
@@ -1865,7 +2210,9 @@ export function buildAct2Kitchen(textures: ProceduralTexturePack): KitchenRoomRe
       const surgeBulb = strobe > 0.08 ? 1.68 : strobe > -0.35 ? 0.18 : 0.02;
       overheadLight.intensity = 2.6 * surgeBulb;
       bulbGlassMat.emissiveIntensity = 1.35 * surgeBulb;
-      haloMat.opacity = 0.56 * surgeBulb;
+      if (volumetricEnabled) {
+        haloMat.opacity = 0.56 * surgeBulb;
+      }
       pendantGroup.rotation.z = Math.sin(elapsed * 20) * 0.13 * env;
       pendantGroup.rotation.x = Math.cos(elapsed * 16.5) * 0.08 * env;
 
@@ -1898,7 +2245,11 @@ export function buildAct2Kitchen(textures: ProceduralTexturePack): KitchenRoomRe
           triggerSpatialCabinetSlam(dr.group, false);
         }
         const pullAmt = dc.openRatio * dr.maxPull * env;
-        dr.group.position.z = dr.baseZ + dr.dir * pullAmt;
+        if (dr.axis === 'x') {
+          dr.group.position.x = dr.basePos + dr.dir * pullAmt;
+        } else {
+          dr.group.position.z = dr.basePos + dr.dir * pullAmt;
+        }
       }
     } else {
       if (wasSurgeActive) {
@@ -1909,9 +2260,28 @@ export function buildAct2Kitchen(textures: ProceduralTexturePack): KitchenRoomRe
         }
         for (let i = 0; i < drawerAnimators.length; i++) {
           const dr = drawerAnimators[i];
-          dr.group.position.z = dr.baseZ;
+          if (dr.axis === 'x') {
+            dr.group.position.x = dr.basePos;
+          } else {
+            dr.group.position.z = dr.basePos;
+          }
         }
       }
+
+      // Smoothly animate interactive kitchen drawers & cabinets toward their toggled open/closed states
+      interactiveContainers.forEach((c) => {
+        const target = c.isOpen ? 1 : 0;
+        if (Math.abs(c.openProgress - target) > 0.0005) {
+          c.openProgress = THREE.MathUtils.damp(c.openProgress, target, 10, dt);
+          if (Math.abs(c.openProgress - target) <= 0.001) {
+            c.openProgress = target;
+          }
+        }
+        c.applyTransform(c.openProgress);
+      });
+
+      // Keep the Morse cipher sheet visible & raycastable ONLY when its drawer is open and uncollected
+      syncMorseSheetVisibility();
       pendantGroup.rotation.z = THREE.MathUtils.damp(pendantGroup.rotation.z, 0, 5, dt);
       pendantGroup.rotation.x = THREE.MathUtils.damp(pendantGroup.rotation.x, 0, 5, dt);
 
@@ -1925,7 +2295,9 @@ export function buildAct2Kitchen(textures: ProceduralTexturePack): KitchenRoomRe
       }
       overheadLight.intensity = 2.6 * bulbLevel;
       bulbGlassMat.emissiveIntensity = 1.15 * bulbLevel;
-      haloMat.opacity = 0.42 * bulbLevel;
+      if (volumetricEnabled) {
+        haloMat.opacity = 0.42 * bulbLevel;
+      }
     }
 
     // 2. Synced 3D HRTF water droplet impact + 12:00 solved clock chime/ticking audio
@@ -2125,11 +2497,118 @@ export function buildAct2Kitchen(textures: ProceduralTexturePack): KitchenRoomRe
     } else {
       crowbarProxy.layers.disableAll();
     }
+
+    // 5. Subtle warm amber tube glow on the table radio dial while morse_0930.mp3 plays
+    const radioPlaying = !kitchenDisposed && soundManager.isSoundPlayingOnObject('morse_0930', radioAudioAnchor);
+    const targetRadioGlow = radioPlaying ? 0.58 + Math.sin(elapsed * 8.5) * 0.12 : radioHasCassetteTape ? 0.12 : 0;
+    radioDialMat.emissiveIntensity = THREE.MathUtils.damp(
+      radioDialMat.emissiveIntensity,
+      targetRadioGlow,
+      8,
+      dt,
+    );
   };
 
   let kitchenAudioActive = false;
   let clockSolvedAudioPlayed = false;
   let fridgeLoopActive = false;
+  let radioHasCassetteTape = false;
+
+  const hasRadioCassetteTape = () => radioHasCassetteTape;
+  const setRadioCassetteInserted = (inserted: boolean) => {
+    radioHasCassetteTape = inserted;
+    insertedCassetteMesh.visible = inserted;
+  };
+  const playRadioMorse = () => {
+    if (kitchenDisposed || !soundManager.isInitialized()) return;
+    // Stop cleanly first if already playing so every replay starts crisply from 0.0s
+    soundManager.stopLoopOnObject(radioAudioAnchor, 'morse_0930');
+    soundManager.playOnObject('morse_0930', radioAudioAnchor, {
+      profile: 'kitchen_radio',
+      pitchJitterCents: 0,
+      loop: false,
+      occluded: false,
+    });
+  };
+  const stopRadioMorse = () => {
+    soundManager.stopLoopOnObject(radioAudioAnchor, 'morse_0930');
+  };
+  const isRadioMorsePlaying = () =>
+    !kitchenDisposed && soundManager.isSoundPlayingOnObject('morse_0930', radioAudioAnchor);
+
+  const syncMorseSheetVisibility = () => {
+    const morseDrawer = interactiveContainers.get(MORSE_DRAWER_ID);
+    const openProg = morseDrawer?.openProgress ?? 0;
+    const meshVisible = !morseGuideCollected && openProg > 0.08;
+    const raycastable = !morseGuideCollected && openProg >= 0.35;
+    if (morseSheetGroupRef) {
+      morseSheetGroupRef.visible = meshVisible;
+    }
+    if (morseProxyRef) {
+      morseProxyRef.userData.lockedByPuzzle = !raycastable;
+      morseProxyRef.userData.disabledByPickup = morseGuideCollected;
+      if (raycastable && kitchenGroup.visible && !kitchenDisposed) {
+        morseProxyRef.layers.enable(0);
+        morseProxyRef.layers.enable(1);
+      } else {
+        morseProxyRef.layers.disableAll();
+      }
+    }
+  };
+
+  const toggleContainer = (
+    containerId: string,
+  ): { isOpen: boolean; kind: 'drawer' | 'cabinet' } | null => {
+    if (kitchenDisposed) return null;
+    const c = interactiveContainers.get(containerId);
+    if (!c) return null;
+    c.isOpen = !c.isOpen;
+    if (soundManager.isInitialized()) {
+      if (c.kind === 'drawer') {
+        soundManager.playKitchenDrawerSlide(c.soundTarget, c.isOpen);
+      } else {
+        soundManager.playKitchenCabinetToggle(c.soundTarget, c.isOpen);
+      }
+    }
+    return { isOpen: c.isOpen, kind: c.kind };
+  };
+
+  const isContainerOpen = (containerId: string): boolean => {
+    return interactiveContainers.get(containerId)?.isOpen ?? false;
+  };
+
+  const getOpenContainerIds = (): string[] => {
+    const openIds: string[] = [];
+    interactiveContainers.forEach((c) => {
+      if (c.isOpen) openIds.push(c.id);
+    });
+    return openIds;
+  };
+
+  const restoreOpenContainers = (openIds: readonly string[]) => {
+    const openSet = new Set(openIds);
+    interactiveContainers.forEach((c) => {
+      c.isOpen = openSet.has(c.id);
+      c.openProgress = c.isOpen ? 1 : 0;
+      c.applyTransform(c.openProgress);
+    });
+    syncMorseSheetVisibility();
+  };
+
+  const collectMorseGuide = (): boolean => {
+    if (morseGuideCollected) return false;
+    morseGuideCollected = true;
+    syncMorseSheetVisibility();
+    return true;
+  };
+
+  const setMorseGuideCollected = (collected: boolean) => {
+    morseGuideCollected = collected;
+    syncMorseSheetVisibility();
+  };
+
+  const isMorseGuideCollected = () => morseGuideCollected;
+
   const playClockSolvedAudio = () => {
     if (kitchenDisposed || clockSolvedAudioPlayed || !soundManager.isInitialized()) return;
     clockSolvedAudioPlayed = true;
@@ -2140,10 +2619,12 @@ export function buildAct2Kitchen(textures: ProceduralTexturePack): KitchenRoomRe
       if (kitchenDisposed || !soundManager.isInitialized() || kitchenAudioActive) return;
       kitchenAudioActive = true;
       soundManager.attachLoopToObject('fridge_hum', fridgeAudioAnchor);
+      soundManager.warmSpatialEmitter('morse_0930', radioAudioAnchor, 'kitchen_radio');
       fridgeLoopActive = true;
     } else {
       if (!kitchenAudioActive && !fridgeLoopActive) return;
       kitchenAudioActive = false;
+      stopRadioMorse();
       if (fridgeLoopActive) {
         soundManager.stopLoopOnObject(fridgeAudioAnchor, 'fridge_hum');
         fridgeLoopActive = false;
@@ -2210,11 +2691,24 @@ export function buildAct2Kitchen(textures: ProceduralTexturePack): KitchenRoomRe
     setClockFocusActive,
     playClockSolvedAudio,
     setWaterDripAudioActive,
+    hasRadioCassetteTape,
+    setRadioCassetteInserted,
+    playRadioMorse,
+    stopRadioMorse,
+    isRadioMorsePlaying,
+    toggleContainer,
+    isContainerOpen,
+    getOpenContainerIds,
+    restoreOpenContainers,
+    collectMorseGuide,
+    setMorseGuideCollected,
+    isMorseGuideCollected,
     collectCrowbar,
     prySinkGrate,
     collectStairwellKey,
     isInsideKitchen,
     pulseDrainKeyGlint,
+    setGraphicsQuality,
     update,
     dispose,
   };

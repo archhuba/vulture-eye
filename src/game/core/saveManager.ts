@@ -22,6 +22,8 @@ export interface CheckpointSaveData {
   puzzlesSolved: string[];
   lanternOn: boolean;
   loopCount: number;
+  hasPlayedLivingroomNarrator?: boolean;
+  kitchenOpenContainers?: string[];
   updatedAt: string;
 }
 
@@ -43,6 +45,8 @@ export interface SaveCheckpointInput {
   puzzlesSolved: string[];
   lanternOn: boolean;
   loopCount?: number;
+  hasPlayedLivingroomNarrator?: boolean;
+  kitchenOpenContainers?: string[];
 }
 
 function isFiniteNum(v: unknown): v is number {
@@ -115,6 +119,10 @@ function parseAndValidateSave(raw: string | null): CheckpointSaveData | null {
       puzzlesSolved: [...parsed.puzzlesSolved],
       lanternOn: Boolean(parsed.lanternOn),
       loopCount,
+      hasPlayedLivingroomNarrator: Boolean(parsed.hasPlayedLivingroomNarrator),
+      kitchenOpenContainers: isStringArray(parsed.kitchenOpenContainers)
+        ? [...parsed.kitchenOpenContainers]
+        : [],
       updatedAt:
         typeof parsed.updatedAt === 'string' && parsed.updatedAt
           ? parsed.updatedAt
@@ -192,6 +200,10 @@ class SaveManager {
       puzzlesSolved: Array.from(new Set(input.puzzlesSolved)),
       lanternOn: Boolean(input.lanternOn),
       loopCount,
+      hasPlayedLivingroomNarrator: Boolean(input.hasPlayedLivingroomNarrator),
+      kitchenOpenContainers: Array.isArray(input.kitchenOpenContainers)
+        ? Array.from(new Set(input.kitchenOpenContainers))
+        : [],
       updatedAt: new Date().toISOString(),
     };
 
@@ -205,6 +217,41 @@ class SaveManager {
     }
 
     return payload;
+  }
+
+  public markLivingroomNarratorPlayed(): void {
+    if (typeof window === 'undefined') return;
+    const current = this.getValidSave();
+    if (!current || current.hasPlayedLivingroomNarrator) return;
+    const updated: CheckpointSaveData = {
+      ...current,
+      hasPlayedLivingroomNarrator: true,
+      puzzlesSolved: current.puzzlesSolved.includes('act1_livingroom_narrator_played')
+        ? current.puzzlesSolved
+        : [...current.puzzlesSolved, 'act1_livingroom_narrator_played'],
+      updatedAt: new Date().toISOString(),
+    };
+    try {
+      window.localStorage.setItem(SAVE_STORAGE_KEY, JSON.stringify(updated));
+    } catch {
+      // Ignore private-browsing / quota errors
+    }
+  }
+
+  public updateKitchenOpenContainers(openIds: readonly string[]): void {
+    if (typeof window === 'undefined') return;
+    const current = this.getValidSave();
+    if (!current) return;
+    const updated: CheckpointSaveData = {
+      ...current,
+      kitchenOpenContainers: Array.from(new Set(openIds)),
+      updatedAt: new Date().toISOString(),
+    };
+    try {
+      window.localStorage.setItem(SAVE_STORAGE_KEY, JSON.stringify(updated));
+    } catch {
+      // Ignore private-browsing / quota errors
+    }
   }
 
   /**
@@ -246,6 +293,7 @@ class SaveManager {
       puzzlesSolved: [],
       lanternOn: false,
       loopCount: nextLoopCount,
+      hasPlayedLivingroomNarrator: false,
     });
   }
 }

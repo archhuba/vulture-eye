@@ -36,7 +36,11 @@ const DOSSIER_LORE_FA: Record<string, string> = {
   rusty_kitchen_key:
     'کلید آهنیِ زنگ‌زده که از میان کتاب توخالی پیدا شد؛ دندانه‌های زنگارگرفته‌اش دقیقاً با قفل درِ آشپزخانه‌ی قدیمی جفت می‌شود.',
   crimson_morse_book:
-    'جلد زرشکیِ ضخیم با خطوط نقطه و خط مورسِ خراشیده روی چرم. ریتم ضربات مخفی شده در آن به زمان ساعتِ پدربزرگ اشاره دارد.',
+    'جلد زرشکیِ ضخیم که صفحات داخلی‌اش به‌دقت خالی شده‌اند تا محفظه‌ای پنهان برای نگهداری اشیای مخفی بسازند. می‌توانید دوباره آن را باز و بررسی کنید.',
+  morse_cassette_tape:
+    'نوار کاست مغناطیسی قدیمی بدون برچسب که درون کتاب میان‌تهی پنهان شده بود؛ در رادیوی روی میز آشپزخانه قابل پخش است.',
+  morse_code_guide:
+    'برگه‌ی زردشده‌ای که درون کشوی پیشخوان آشپزخانه پیدا شد. جدول ترجمه بوق‌های کوتاه (·) و بوق‌های بلند (—) کد مورس به ارقام ۰ تا ۹ را نشان می‌دهد.',
   iron_crowbar:
     'دیلم آهنیِ سنگین و خمیده؛ لبه‌ی پهن آن می‌تواند توری‌های زنگ‌زده و تخته‌های میخ‌کوب‌شده‌ی کف اتاق را از جا بِکَند.',
   brass_stairwell_key:
@@ -65,7 +69,11 @@ const DOSSIER_LORE_EN: Record<string, string> = {
   rusty_kitchen_key:
     'A corroded iron key pulled from the hollow book in the study; its worn teeth fit the locked Old Kitchen door.',
   crimson_morse_book:
-    'A heavy crimson leather volume scored with Morse dashes and dots—a silent rhythmic clue tied to the grandfather clock.',
+    'A thick crimson leather volume whose inner pages were carefully carved into a secret compartment. Re-inspect it anytime to check its hollow interior.',
+  morse_cassette_tape:
+    'An unlabeled vintage magnetic cassette tape hidden inside the hollowed crimson book; fits the tabletop radio deck in the old kitchen.',
+  morse_code_guide:
+    'A yellowed reference sheet recovered from a closed kitchen counter drawer. Maps short beeps (·) and long beeps (—) to digits 0–9.',
   iron_crowbar:
     'A forged iron crowbar with a curved pry claw, heavy enough to wrench loose rusted sink grates and nailed floorboards.',
   brass_stairwell_key:
@@ -145,13 +153,46 @@ function renderInkSketch(id: Inspect3DItemId): React.ReactNode {
           <line x1="29" y1="20" x2="29" y2="76" stroke={ink} strokeWidth="1.7" />
           <rect x="66" y="42" width="7" height="12" fill={wash} stroke={ink} strokeWidth="1.7" />
           {id === 'crimson_morse_book' ? (
-            <path d="M38 38 H56 M38 47 H44 M49 47 H56 M38 56 H50" stroke={rust} strokeWidth="2.2" strokeLinecap="round" />
+            <path d="M48 34 L58 48 L48 62 L38 48 Z" fill="none" stroke={rust} strokeWidth="1.8" />
           ) : (
             <>
               <path d="M36 44 Q48 34 60 44 Q48 54 36 44 Z" fill="none" stroke={ink} strokeWidth="1.8" />
               <circle cx="48" cy="44" r="3" fill={rust} />
             </>
           )}
+        </svg>
+      );
+    case 'morse_cassette_tape':
+      return (
+        <svg viewBox="0 0 96 96" className="h-full w-full" aria-hidden="true">
+          <rect x="16" y="26" width="64" height="44" rx="3" fill={wash} stroke={ink} strokeWidth="2.3" />
+          <rect x="22" y="31" width="52" height="22" rx="1.5" fill="rgba(242,231,208,0.45)" stroke={ink} strokeWidth="1.5" />
+          <circle cx="36" cy="42" r="5.5" fill="none" stroke={ink} strokeWidth="1.8" />
+          <circle cx="36" cy="42" r="2" fill={rust} />
+          <circle cx="60" cy="42" r="5.5" fill="none" stroke={ink} strokeWidth="1.8" />
+          <circle cx="60" cy="42" r="2" fill={rust} />
+          <line x1="41.5" y1="42" x2="54.5" y2="42" stroke={ink} strokeWidth="1.6" />
+          <path d="M27 70 L31 61 H65 L69 70" fill="none" stroke={ink} strokeWidth="1.7" />
+          <circle cx="38" cy="65.5" r="1.6" fill={ink} />
+          <circle cx="58" cy="65.5" r="1.6" fill={ink} />
+        </svg>
+      );
+    case 'morse_code_guide':
+      return (
+        <svg viewBox="0 0 96 96" className="h-full w-full" aria-hidden="true">
+          <path d="M22 16 H64 L74 26 V80 H22 Z" fill={wash} stroke={ink} strokeWidth="2.1" />
+          <path d="M64 16 V26 H74" fill="none" stroke={ink} strokeWidth="1.7" />
+          <line x1="29" y1="32" x2="66" y2="32" stroke={ink} strokeWidth="1.6" />
+          <circle cx="32" cy="44" r="2.2" fill={ink} />
+          <line x1="38" y1="44" x2="49" y2="44" stroke={ink} strokeWidth="2.4" strokeLinecap="round" />
+          <line x1="53" y1="44" x2="64" y2="44" stroke={ink} strokeWidth="2.4" strokeLinecap="round" />
+          <circle cx="32" cy="56" r="2.2" fill={ink} />
+          <circle cx="39" cy="56" r="2.2" fill={ink} />
+          <line x1="45" y1="56" x2="56" y2="56" stroke={ink} strokeWidth="2.4" strokeLinecap="round" />
+          <line x1="30" y1="68" x2="41" y2="68" stroke={rust} strokeWidth="2.4" strokeLinecap="round" />
+          <circle cx="47" cy="68" r="2.2" fill={rust} />
+          <circle cx="54" cy="68" r="2.2" fill={rust} />
+          <circle cx="61" cy="68" r="2.2" fill={rust} />
         </svg>
       );
     case 'rusty_kitchen_key':
@@ -550,6 +591,49 @@ export const InventoryNotebookOverlay: React.FC<InventoryNotebookOverlayProps> =
                     <p className="mt-5 text-[15px] leading-8 text-[#2B2017] [@media(max-height:520px)]:mt-1.5 [@media(max-height:520px)]:text-xs [@media(max-height:520px)]:leading-relaxed">
                       {getItemDescription(selectedItem)}
                     </p>
+
+                    {/* Full Readable Audio Morse Code Reference Table (0-9) */}
+                    {selectedItem.id === 'morse_code_guide' && (
+                      <div className="mt-3 rounded-[2px] border border-[#5A432E]/40 bg-[#EFE3CC]/75 p-3 shadow-inner [@media(max-height:520px)]:mt-2 [@media(max-height:520px)]:p-2">
+                        <div className="mb-2 border-b border-[#5A432E]/25 pb-1.5 text-center text-[11px] font-semibold text-[#3C2B1E] [@media(max-height:520px)]:mb-1 [@media(max-height:520px)]:text-[10px]">
+                          {isFa
+                            ? 'نقطه ( · ) = بوق کوتاه  ·  خط‌تیره ( — ) = بوق بلند'
+                            : 'Dot ( · ) = Short Beep  ·  Dash ( — ) = Long Beep'}
+                        </div>
+                        <div
+                          dir="ltr"
+                          className="grid grid-cols-2 gap-x-4 gap-y-1.5 font-mono text-xs text-[#231911] [@media(max-height:520px)]:gap-y-1 [@media(max-height:520px)]:text-[11px]"
+                        >
+                          {[
+                            ['0', '۰', '— — — — —'],
+                            ['5', '۵', '· · · · ·'],
+                            ['1', '۱', '· — — — —'],
+                            ['6', '۶', '— · · · ·'],
+                            ['2', '۲', '· · — — —'],
+                            ['7', '۷', '— — · · ·'],
+                            ['3', '۳', '· · · — —'],
+                            ['8', '۸', '— — — · ·'],
+                            ['4', '۴', '· · · · —'],
+                            ['9', '۹', '— — — — ·'],
+                          ].map(([enDigit, faDigit, pattern]) => (
+                            <div
+                              key={enDigit}
+                              className="flex items-center justify-between border-b border-[#5A432E]/15 pb-0.5"
+                            >
+                              <span className="font-bold">
+                                {enDigit}{' '}
+                                <span className="font-persian font-normal text-[#5A432E]">
+                                  ({faDigit})
+                                </span>
+                              </span>
+                              <span className="tracking-wider font-bold text-[#1E150F]">
+                                {pattern}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 </div>
 

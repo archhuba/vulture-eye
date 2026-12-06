@@ -71,7 +71,8 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
   const clampedProgress = Math.max(0, Math.min(100, effectiveProgress));
   const openFactor = clampedProgress / 100;
 
-  const downloadedMB = formatMegabytes(preloadSnap.downloadedBytes);
+  const clampedDownloadedBytes = Math.min(preloadSnap.downloadedBytes, preloadSnap.totalBytes);
+  const downloadedMB = formatMegabytes(clampedDownloadedBytes);
   const totalMB = formatMegabytes(preloadSnap.totalBytes);
   const resolvedStatus =
     statusText && !preloadSnap.done

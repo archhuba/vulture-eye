@@ -85,6 +85,16 @@ export interface DoorPositionalTarget {
   maxDistance: number;
 }
 
+export interface StoneDialPositionalTarget {
+  dialIndex: number;
+  mesh: THREE.Object3D;
+  positional: THREE.PositionalAudio | null;
+  wantActive: boolean;
+  rate: number;
+  loading: boolean;
+  initialOffsetApplied: boolean;
+}
+
 export class AudioManager {
   private ctx: AudioContext | null = null;
   private threeListener: THREE.AudioListener | null = null;
@@ -147,6 +157,10 @@ export class AudioManager {
   private chairPanner: PannerNode | null = null;
   private chairCreakCooldown = 0;
   private livingRoomAudioStopped = false;
+
+  // Living Room 4-canvas stone dial 3D positional scraping instances (one attached per dial mesh)
+  private stoneDialTargets: StoneDialPositionalTarget[] = [];
+  private stoneGrindLastSdhAt = 0;
 
   // Act 2 Study: Faulty Edison Bulb 2 spatial electrical buzz
   private bulbBuzzOsc1: OscillatorNode | null = null;
@@ -367,11 +381,16 @@ export class AudioManager {
       void this.loadAudioBuffer('/audio/study_ambient.mp3');
       void this.loadAudioBuffer('/audio/living_illusion_theme.mp3');
       void this.loadAudioBuffer('/audio/tv_static.mp3');
+      void this.loadAudioBuffer('/audio/tv_jumpscare.mp3');
       void this.loadAudioBuffer('/audio/mirror_jumpscare.mp3');
       void this.loadAudioBuffer('/audio/door_slam_lock.mp3');
       void this.loadAudioBuffer('/audio/bulb_shatter.mp3');
       void this.loadAudioBuffer('/audio/key_pry_pipe.mp3');
       void this.loadAudioBuffer('/audio/cabinet_slam.mp3');
+      void this.loadAudioBuffer('/audio/floorboard_open.mp3');
+      void this.loadAudioBuffer('/audio/floorboard_break.mp3');
+      void this.loadAudioBuffer('/audio/stone_dial_grind.mp3');
+      void this.loadAudioBuffer('/audio/puzzle_solved.mp3');
       void this.loadAudioBuffer('/audio/door_open_1.mp3');
       for (let i = 1; i <= 4; i++) {
         void this.loadAudioBuffer(`/audio/step_wood_${i}.mp3`);
@@ -1100,6 +1119,9 @@ export class AudioManager {
 
   public setPaused(paused: boolean) {
     this.isPaused = paused;
+    if (paused) {
+      this.stopAllStoneDialGrinds(false);
+    }
     this.updateDuckGain();
   }
 
@@ -1246,6 +1268,7 @@ export class AudioManager {
   public stopLivingRoomAudio() {
     this.livingRoomAudioStopped = true;
     this.stopTvStaticLoop();
+    this.stopAllStoneDialGrinds(true);
     if (this.samovarSrc) {
       try {
         this.samovarSrc.stop();
@@ -1466,6 +1489,9 @@ export class AudioManager {
     );
     for (const target of this.doorAudioTargets) {
       this.bindPositionalToDoorTarget(target);
+    }
+    for (const dialTarget of this.stoneDialTargets) {
+      this.bindPositionalToStoneDialTarget(dialTarget);
     }
   }
 
@@ -2232,6 +2258,444 @@ export class AudioManager {
     });
   }
 
+  public playCanvasWoodTurn(pos?: THREE.Vector3) {
+    this.showSdhCue('[صدای چرخش چوب تابلو]', '[Wooden painting dial creaks]', 1600);
+    if (!this.ctx || !this.sfxGain || !this.noiseBuffer) return;
+    const now = this.ctx.currentTime;
+    const target: AudioNode = pos
+      ? this.createSpatialPanner(pos.x, pos.y, pos.z)
+      : this.sfxGain;
+    if (target !== this.sfxGain) {
+      target.connect(this.sfxGain);
+    }
+
+    // 0.48s stick-slip aged wooden bearing friction creak
+    const noise = this.ctx.createBufferSource();
+    noise.buffer = this.noiseBuffer;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(340, now);
+    bp.frequency.linearRampToValueAtTime(620, now + 0.18);
+    bp.frequency.linearRampToValueAtTime(290, now + 0.46);
+    bp.Q.value = 3.6;
+
+    const nGain = this.ctx.createGain();
+    nGain.gain.setValueAtTime(0.0001, now);
+    nGain.gain.linearRampToValueAtTime(0.32, now + 0.04);
+    nGain.gain.linearRampToValueAtTime(0.22, now + 0.25);
+    nGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.49);
+
+    noise.connect(bp);
+    bp.connect(nGain);
+    nGain.connect(target);
+    noise.start(now, Math.random() * 1.4, 0.5);
+
+    // Subtle low wood resonance creak
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(145, now);
+    osc.frequency.linearRampToValueAtTime(192, now + 0.16);
+    osc.frequency.linearRampToValueAtTime(128, now + 0.44);
+
+    const oFilter = this.ctx.createBiquadFilter();
+    oFilter.type = 'bandpass';
+    oFilter.frequency.value = 460;
+    oFilter.Q.value = 4.5;
+
+    const oGain = this.ctx.createGain();
+    oGain.gain.setValueAtTime(0.0001, now);
+    oGain.gain.linearRampToValueAtTime(0.11, now + 0.05);
+    oGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.46);
+
+    osc.connect(oFilter);
+    oFilter.connect(oGain);
+    oGain.connect(target);
+    osc.start(now);
+    osc.stop(now + 0.48);
+
+    if (target !== this.sfxGain) {
+      window.setTimeout(() => {
+        try {
+          target.disconnect();
+        } catch {
+          // Ignore
+        }
+      }, 600);
+    }
+  }
+
+  private bindPositionalToStoneDialTarget(target: StoneDialPositionalTarget): void {
+    if (!this.threeListener || target.positional || this.disposed) return;
+    const positional = new THREE.PositionalAudio(this.threeListener);
+    positional.name = `stone_dial_grind_${target.dialIndex}`;
+    positional.setDistanceModel('inverse');
+    positional.setRefDistance(1.6);
+    positional.setRolloffFactor(1.3);
+    positional.setMaxDistance(15);
+    positional.setVolume(0.76);
+    positional.setLoop(true);
+    if (positional.panner) {
+      positional.panner.panningModel = 'HRTF';
+    }
+    target.mesh.add(positional);
+    target.positional = positional;
+  }
+
+  /**
+   * Registers a painting center dial mesh with its own dedicated 3D `THREE.PositionalAudio`
+   * instance for `/audio/stone_dial_grind.mp3`.
+   */
+  public registerStoneDialPositionalTarget(dialIndex: number, dialMesh: THREE.Object3D): void {
+    const existingIdx = this.stoneDialTargets.findIndex((t) => t.dialIndex === dialIndex);
+    if (existingIdx !== -1) {
+      const prev = this.stoneDialTargets[existingIdx];
+      this.stopStoneDialTarget(prev);
+      if (prev.positional) {
+        try {
+          prev.positional.disconnect();
+        } catch {
+          // Ignore
+        }
+        prev.positional.removeFromParent();
+      }
+      this.stoneDialTargets.splice(existingIdx, 1);
+    }
+
+    const target: StoneDialPositionalTarget = {
+      dialIndex,
+      mesh: dialMesh,
+      positional: null,
+      wantActive: false,
+      rate: 1.0,
+      loading: false,
+      initialOffsetApplied: false,
+    };
+    this.stoneDialTargets.push(target);
+    if (this.threeListener) {
+      this.bindPositionalToStoneDialTarget(target);
+    }
+    void this.loadAudioBuffer('/audio/stone_dial_grind.mp3');
+  }
+
+  private startStoneDialPositionalSource(
+    target: StoneDialPositionalTarget,
+    buffer: AudioBuffer,
+  ): void {
+    if (!target.wantActive || this.disposed || this.isPaused || !this.ctx) {
+      return;
+    }
+    if (!target.positional) {
+      this.initThreePositionalAudio();
+      this.bindPositionalToStoneDialTarget(target);
+    }
+    const positional = target.positional;
+    if (!positional || positional.isPlaying) return;
+
+    this.listenerCamera?.updateMatrixWorld(true);
+    this.threeListener?.updateMatrixWorld(true);
+    target.mesh.updateMatrixWorld(true);
+
+    if (positional.buffer !== buffer) {
+      positional.setBuffer(buffer);
+    }
+    positional.setLoop(true);
+    positional.setVolume(0.76);
+
+    // Distinct phase offset per painting so all 4 reset scrapes layer cleanly without phase cancellation
+    if (!target.initialOffsetApplied) {
+      const dur = Math.max(0.1, buffer.duration);
+      positional.offset = (target.dialIndex * 0.37) % dur;
+      target.initialOffsetApplied = true;
+    }
+
+    positional.setPlaybackRate(target.rate);
+    try {
+      positional.play();
+    } catch {
+      return;
+    }
+
+    const nowMs = performance.now();
+    if (nowMs - this.stoneGrindLastSdhAt > 1600) {
+      this.stoneGrindLastSdhAt = nowMs;
+      this.showSdhCue('[صدای سایش سنگ قاب تابلو]', '[Stone medallion grinds]', 1400);
+    }
+  }
+
+  private stopStoneDialTarget(target: StoneDialPositionalTarget): void {
+    target.wantActive = false;
+    const positional = target.positional;
+    if (positional && positional.isPlaying) {
+      try {
+        positional.pause();
+      } catch {
+        try {
+          positional.stop();
+        } catch {
+          // Ignore
+        }
+      }
+    }
+  }
+
+  /**
+   * Drives a specific painting center dial's attached 3D positional `/audio/stone_dial_grind.mp3`
+   * instance based on whether that dial is actively rotating. Stops immediately when halted.
+   */
+  public updateStoneDialGrindForDial(
+    dialIndex: number,
+    active: boolean,
+    playbackRate = 1.0,
+  ): void {
+    const target = this.stoneDialTargets.find((t) => t.dialIndex === dialIndex);
+    if (!target) return;
+
+    if (!active || this.disposed || this.isPaused) {
+      this.stopStoneDialTarget(target);
+      return;
+    }
+
+    target.wantActive = true;
+    const clampedRate = Math.max(0.85, Math.min(1.15, playbackRate));
+    target.rate = clampedRate;
+
+    if (this.ctx && this.ctx.state === 'suspended') {
+      void this.ctx.resume().catch(() => {});
+    }
+
+    if (!target.positional) {
+      this.initThreePositionalAudio();
+      this.bindPositionalToStoneDialTarget(target);
+    }
+    const positional = target.positional;
+    if (!positional) return;
+
+    const buffer = this.decodedBuffers.get('/audio/stone_dial_grind.mp3');
+    if (!buffer) {
+      if (!target.loading) {
+        target.loading = true;
+        void this.loadAudioBuffer('/audio/stone_dial_grind.mp3').then((loaded) => {
+          target.loading = false;
+          if (
+            loaded &&
+            target.wantActive &&
+            !this.disposed &&
+            !this.isPaused &&
+            target.positional &&
+            !target.positional.isPlaying
+          ) {
+            this.startStoneDialPositionalSource(target, loaded);
+          }
+        });
+      }
+      return;
+    }
+
+    if (positional.isPlaying) {
+      positional.setPlaybackRate(clampedRate);
+      return;
+    }
+
+    this.startStoneDialPositionalSource(target, buffer);
+  }
+
+  /**
+   * Immediately pauses/stops (and optionally detaches) all 4 painting dial stone-scrape instances.
+   */
+  public stopAllStoneDialGrinds(detach = false): void {
+    for (let i = 0; i < this.stoneDialTargets.length; i++) {
+      const target = this.stoneDialTargets[i];
+      this.stopStoneDialTarget(target);
+      if (detach && target.positional) {
+        try {
+          if (target.positional.isPlaying) {
+            target.positional.stop();
+          }
+          target.positional.disconnect();
+        } catch {
+          // Ignore
+        }
+        target.positional.removeFromParent();
+        target.positional = null;
+      }
+    }
+    if (detach) {
+      this.stoneDialTargets.length = 0;
+    }
+  }
+
+  public playCanvasLockClack(pos?: THREE.Vector3) {
+    this.showSdhCue('[صدای قفل شدن قاب دایره‌ای]', '[Dull wooden clack locks dial]', 1800);
+    if (!this.ctx || !this.sfxGain) return;
+    const now = this.ctx.currentTime;
+    const target: AudioNode = pos
+      ? this.createSpatialPanner(pos.x, pos.y, pos.z)
+      : this.sfxGain;
+    if (target !== this.sfxGain) {
+      target.connect(this.sfxGain);
+    }
+
+    // Dull heavy wooden latch clack (2 rapid transients: wood pin + detent settle)
+    [
+      { delay: 0, startFreq: 260, endFreq: 95, dur: 0.075, vol: 0.46 },
+      { delay: 0.055, startFreq: 195, endFreq: 78, dur: 0.09, vol: 0.34 },
+    ].forEach((hit) => {
+      const t = now + hit.delay;
+      const osc = this.ctx!.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(hit.startFreq, t);
+      osc.frequency.exponentialRampToValueAtTime(hit.endFreq, t + hit.dur);
+
+      const lp = this.ctx!.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = 720;
+
+      const gain = this.ctx!.createGain();
+      gain.gain.setValueAtTime(0.0001, t);
+      gain.gain.linearRampToValueAtTime(hit.vol, t + 0.005);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + hit.dur);
+
+      osc.connect(lp);
+      lp.connect(gain);
+      gain.connect(target);
+      osc.start(t);
+      osc.stop(t + hit.dur + 0.02);
+    });
+
+    if (target !== this.sfxGain) {
+      window.setTimeout(() => {
+        try {
+          target.disconnect();
+        } catch {
+          // Ignore
+        }
+      }, 320);
+    }
+  }
+
+  public playCanvasPuzzleFail(pos?: THREE.Vector3) {
+    this.showSdhCue('[غژغژ سنگین و بازگشت تابلوها]', '[Low groan — medallions snap back]', 2600);
+    if (!this.ctx || !this.sfxGain) return;
+    const now = this.ctx.currentTime;
+    const target: AudioNode = pos
+      ? this.createSpatialPanner(pos.x, pos.y, pos.z)
+      : this.sfxGain;
+    if (target !== this.sfxGain) {
+      target.connect(this.sfxGain);
+    }
+
+    // Deep low groaned mechanism reset
+    [98, 104.5].forEach((f, idx) => {
+      const osc = this.ctx!.createOscillator();
+      osc.type = idx === 0 ? 'sawtooth' : 'triangle';
+      osc.frequency.setValueAtTime(f, now);
+      osc.frequency.exponentialRampToValueAtTime(48, now + 0.72);
+
+      const lp = this.ctx!.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(420, now);
+      lp.frequency.exponentialRampToValueAtTime(140, now + 0.74);
+
+      const gain = this.ctx!.createGain();
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(idx === 0 ? 0.34 : 0.28, now + 0.045);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.76);
+
+      osc.connect(lp);
+      lp.connect(gain);
+      gain.connect(target);
+      osc.start(now);
+      osc.stop(now + 0.78);
+    });
+
+    if (this.noiseBuffer) {
+      const rattle = this.ctx.createBufferSource();
+      rattle.buffer = this.noiseBuffer;
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(520, now + 0.08);
+      bp.frequency.exponentialRampToValueAtTime(220, now + 0.45);
+      bp.Q.value = 2.4;
+      const rGain = this.ctx.createGain();
+      rGain.gain.setValueAtTime(0.0001, now + 0.06);
+      rGain.gain.linearRampToValueAtTime(0.24, now + 0.1);
+      rGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.48);
+      rattle.connect(bp);
+      bp.connect(rGain);
+      rGain.connect(target);
+      rattle.start(now + 0.06, Math.random() * 1.5, 0.45);
+    }
+
+    if (target !== this.sfxGain) {
+      window.setTimeout(() => {
+        try {
+          target.disconnect();
+        } catch {
+          // Ignore
+        }
+      }, 900);
+    }
+  }
+
+  public playCanvasPuzzleComplete(pos?: THREE.Vector3) {
+    this.showSdhCue('[باز شدن قفل رازِ تابلوها و درِ راهرو]', '[Stone lock clicks — the door seal releases]', 3200);
+    if (!this.ctx || !this.sfxGain || this.disposed) return;
+
+    const triggerWithBuffer = (buffer: AudioBuffer) => {
+      if (!this.ctx || !this.sfxGain || this.disposed) return;
+      const now = this.ctx.currentTime;
+      const src = this.ctx.createBufferSource();
+      src.buffer = buffer;
+
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(0.95, now);
+
+      if (pos) {
+        const panner = this.createSpatialPanner(pos.x, pos.y, pos.z);
+        panner.refDistance = 3.2;
+        panner.maxDistance = 20;
+        panner.rolloffFactor = 0.85;
+        src.connect(gain);
+        gain.connect(panner);
+        panner.connect(this.sfxGain);
+        src.onended = () => {
+          try {
+            src.disconnect();
+            gain.disconnect();
+            panner.disconnect();
+          } catch {
+            // Ignore cleanup errors
+          }
+        };
+      } else {
+        src.connect(gain);
+        gain.connect(this.sfxGain);
+        src.onended = () => {
+          try {
+            src.disconnect();
+            gain.disconnect();
+          } catch {
+            // Ignore cleanup errors
+          }
+        };
+      }
+
+      src.start(now);
+    };
+
+    const cached = this.decodedBuffers.get('/audio/puzzle_solved.mp3');
+    if (cached) {
+      triggerWithBuffer(cached);
+      return;
+    }
+
+    void this.loadAudioBuffer('/audio/puzzle_solved.mp3').then((loaded) => {
+      if (loaded) {
+        triggerWithBuffer(loaded);
+      }
+    });
+  }
+
   public playLanternAssemble() {
     if (!this.ctx || !this.sfxGain || !this.noiseBuffer) return;
     const now = this.ctx.currentTime;
@@ -2314,6 +2778,37 @@ export class AudioManager {
         src.buffer = loaded;
         const gain = this.ctx.createGain();
         gain.gain.setValueAtTime(0.95, this.ctx.currentTime);
+        src.connect(gain);
+        gain.connect(this.sfxGain);
+        src.start(this.ctx.currentTime);
+      } else {
+        this.playHorrorSting();
+      }
+    });
+  }
+
+  public playTvJumpscare() {
+    this.showSdhCue('[جیغ و ضربه ناگهانی]', '[Sudden piercing screech]', 3000);
+    if (!this.ctx || !this.sfxGain) return;
+    const buffer = this.decodedBuffers.get('/audio/tv_jumpscare.mp3');
+    if (buffer) {
+      const now = this.ctx.currentTime;
+      const src = this.ctx.createBufferSource();
+      src.buffer = buffer;
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(0.96, now);
+      src.connect(gain);
+      gain.connect(this.sfxGain);
+      src.start(now);
+      return;
+    }
+
+    void this.loadAudioBuffer('/audio/tv_jumpscare.mp3').then((loaded) => {
+      if (loaded && this.ctx && this.sfxGain && !this.disposed) {
+        const src = this.ctx.createBufferSource();
+        src.buffer = loaded;
+        const gain = this.ctx.createGain();
+        gain.gain.setValueAtTime(0.96, this.ctx.currentTime);
         src.connect(gain);
         gain.connect(this.sfxGain);
         src.start(this.ctx.currentTime);
@@ -2585,129 +3080,91 @@ export class AudioManager {
   }
 
   /**
-   * Crowbar steel clink + groaning aged pine wood creak while prying a bedroom floorboard.
+   * Realistic wooden floorboard pry/lift sound (`/audio/floorboard_open.mp3`).
    */
-  public playFloorboardPryCreak(x: number, y: number, z: number) {
-    this.showSdhCue('[صدای جیرجیر تخته کف]', '[Floorboard creaks]', 2200);
-    if (!this.ctx || !this.sfxGain || !this.noiseBuffer) return;
-    const now = this.ctx.currentTime;
-    const panner = this.createSpatialPanner(x, y, z);
-    panner.refDistance = 1.4;
-    panner.maxDistance = 10;
-    panner.connect(this.sfxGain);
+  public playFloorboardOpen(x: number, y: number, z: number) {
+    this.showSdhCue('[صدای باز شدن تخته کف]', '[Floorboard opens]', 2200);
+    if (!this.ctx || !this.sfxGain) return;
 
-    // 1. Forged iron crowbar wedge bite against wood seam
-    const clink = this.ctx.createOscillator();
-    const clinkGain = this.ctx.createGain();
-    clink.type = 'triangle';
-    clink.frequency.setValueAtTime(1420, now);
-    clink.frequency.exponentialRampToValueAtTime(540, now + 0.065);
-    clinkGain.gain.setValueAtTime(0.0001, now);
-    clinkGain.gain.linearRampToValueAtTime(0.24, now + 0.005);
-    clinkGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.085);
-    clink.connect(clinkGain);
-    clinkGain.connect(panner);
-    clink.start(now);
-    clink.stop(now + 0.095);
+    const triggerWithBuffer = (buffer: AudioBuffer) => {
+      if (!this.ctx || !this.sfxGain || this.disposed) return;
+      const now = this.ctx.currentTime;
+      const panner = this.createSpatialPanner(x, y, z);
+      panner.refDistance = 1.6;
+      panner.maxDistance = 12;
+      panner.rolloffFactor = 1.1;
 
-    // 2. Slow splintering pine lever creak
-    const creak = this.ctx.createOscillator();
-    const filter = this.ctx.createBiquadFilter();
-    const creakGain = this.ctx.createGain();
-    creak.type = 'sawtooth';
-    creak.frequency.setValueAtTime(132, now + 0.07);
-    creak.frequency.linearRampToValueAtTime(178, now + 0.24);
-    creak.frequency.linearRampToValueAtTime(114, now + 0.44);
-    filter.type = 'bandpass';
-    filter.frequency.value = 480;
-    filter.Q.value = 4.2;
-    creakGain.gain.setValueAtTime(0.0001, now + 0.06);
-    creakGain.gain.linearRampToValueAtTime(0.32, now + 0.14);
-    creakGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.46);
-    creak.connect(filter);
-    filter.connect(creakGain);
-    creakGain.connect(panner);
-    creak.start(now + 0.06);
-    creak.stop(now + 0.48);
+      const src = this.ctx.createBufferSource();
+      src.buffer = buffer;
 
-    // 3. Dry wood grain strain burst
-    const grit = this.ctx.createBufferSource();
-    grit.buffer = this.noiseBuffer;
-    const gritBp = this.ctx.createBiquadFilter();
-    gritBp.type = 'bandpass';
-    gritBp.frequency.value = 1150;
-    gritBp.Q.value = 1.6;
-    const gritGain = this.ctx.createGain();
-    gritGain.gain.setValueAtTime(0.0001, now + 0.1);
-    gritGain.gain.linearRampToValueAtTime(0.26, now + 0.18);
-    gritGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.42);
-    grit.connect(gritBp);
-    gritBp.connect(gritGain);
-    gritGain.connect(panner);
-    grit.start(now + 0.1, Math.random() * 2, 0.35);
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(0.95, now);
+
+      src.connect(gain);
+      gain.connect(panner);
+      panner.connect(this.sfxGain);
+      src.start(now);
+    };
+
+    const cached = this.decodedBuffers.get('/audio/floorboard_open.mp3');
+    if (cached) {
+      triggerWithBuffer(cached);
+      return;
+    }
+
+    void this.loadAudioBuffer('/audio/floorboard_open.mp3').then((loaded) => {
+      if (loaded) {
+        triggerWithBuffer(loaded);
+      }
+    });
   }
 
   /**
-   * Sharp wooden trap snap / spring-back creak when prying a trap or wrong-order floorboard.
+   * Realistic wooden floorboard break/snap sound (`/audio/floorboard_break.mp3`) on wrong sequence.
    */
-  public playFloorboardSnapCreak(x: number, y: number, z: number) {
+  public playFloorboardBreak(x: number, y: number, z: number) {
     this.showSdhCue('[شکستن و کوبیده شدن تخته‌ها]', '[Floorboards snap shut]', 2600);
-    if (!this.ctx || !this.sfxGain || !this.noiseBuffer) return;
-    const now = this.ctx.currentTime;
-    const panner = this.createSpatialPanner(x, y, z);
-    panner.refDistance = 1.6;
-    panner.maxDistance = 12;
-    panner.connect(this.sfxGain);
+    if (!this.ctx || !this.sfxGain) return;
 
-    // 1. Sharp splintering wood SNAP transient
-    const snapNoise = this.ctx.createBufferSource();
-    snapNoise.buffer = this.noiseBuffer;
-    const hp = this.ctx.createBiquadFilter();
-    hp.type = 'bandpass';
-    hp.frequency.setValueAtTime(1950, now);
-    hp.frequency.exponentialRampToValueAtTime(520, now + 0.15);
-    hp.Q.value = 1.3;
-    const snapGain = this.ctx.createGain();
-    snapGain.gain.setValueAtTime(0.0001, now);
-    snapGain.gain.linearRampToValueAtTime(0.88, now + 0.005);
-    snapGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.19);
-    snapNoise.connect(hp);
-    hp.connect(snapGain);
-    snapGain.connect(panner);
-    snapNoise.start(now, Math.random() * 1.6, 0.22);
+    const triggerWithBuffer = (buffer: AudioBuffer) => {
+      if (!this.ctx || !this.sfxGain || this.disposed) return;
+      const now = this.ctx.currentTime;
+      const panner = this.createSpatialPanner(x, y, z);
+      panner.refDistance = 1.8;
+      panner.maxDistance = 14;
+      panner.rolloffFactor = 1.0;
 
-    // 2. Heavy board slam + downward creak resonance
-    const thud = this.ctx.createOscillator();
-    const thudGain = this.ctx.createGain();
-    thud.type = 'triangle';
-    thud.frequency.setValueAtTime(190, now);
-    thud.frequency.exponentialRampToValueAtTime(38, now + 0.18);
-    thudGain.gain.setValueAtTime(0.0001, now);
-    thudGain.gain.linearRampToValueAtTime(0.74, now + 0.006);
-    thudGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.22);
-    thud.connect(thudGain);
-    thudGain.connect(panner);
-    thud.start(now);
-    thud.stop(now + 0.24);
+      const src = this.ctx.createBufferSource();
+      src.buffer = buffer;
 
-    // 3. Eerie strained timber creak as all pried boards snap shut
-    const creak = this.ctx.createOscillator();
-    const cFilter = this.ctx.createBiquadFilter();
-    const cGain = this.ctx.createGain();
-    creak.type = 'sawtooth';
-    creak.frequency.setValueAtTime(215, now + 0.04);
-    creak.frequency.exponentialRampToValueAtTime(98, now + 0.42);
-    cFilter.type = 'bandpass';
-    cFilter.frequency.value = 640;
-    cFilter.Q.value = 5.0;
-    cGain.gain.setValueAtTime(0.0001, now + 0.04);
-    cGain.gain.linearRampToValueAtTime(0.32, now + 0.08);
-    cGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.46);
-    creak.connect(cFilter);
-    cFilter.connect(cGain);
-    cGain.connect(panner);
-    creak.start(now + 0.04);
-    creak.stop(now + 0.48);
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(1.0, now);
+
+      src.connect(gain);
+      gain.connect(panner);
+      panner.connect(this.sfxGain);
+      src.start(now);
+    };
+
+    const cached = this.decodedBuffers.get('/audio/floorboard_break.mp3');
+    if (cached) {
+      triggerWithBuffer(cached);
+      return;
+    }
+
+    void this.loadAudioBuffer('/audio/floorboard_break.mp3').then((loaded) => {
+      if (loaded) {
+        triggerWithBuffer(loaded);
+      }
+    });
+  }
+
+  public playFloorboardPryCreak(x: number, y: number, z: number) {
+    this.playFloorboardOpen(x, y, z);
+  }
+
+  public playFloorboardSnapCreak(x: number, y: number, z: number) {
+    this.playFloorboardBreak(x, y, z);
   }
 
   /**

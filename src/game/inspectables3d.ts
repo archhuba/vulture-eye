@@ -11,6 +11,13 @@ export interface PuzzleBoxInspectCallbacks {
   onLensCollect?: () => void;
 }
 
+export type CrimsonBookHiddenItemId = 'rusty_kitchen_key' | 'morse_cassette_tape';
+
+export interface CrimsonBookInspectCallbacks {
+  onOpenBook?: () => void;
+  onCollectItem?: (itemId: CrimsonBookHiddenItemId) => void;
+}
+
 export interface InspectStage {
   root: THREE.Group;
   light: THREE.SpotLight;
@@ -18,6 +25,14 @@ export interface InspectStage {
   getItemGroup: (itemId: Inspect3DItemId) => THREE.Group | null;
   setActiveItem: (itemId: Inspect3DItemId | null) => void;
   setPuzzleBoxCallbacks: (callbacks: PuzzleBoxInspectCallbacks) => void;
+  setCrimsonBookCallbacks: (callbacks: CrimsonBookInspectCallbacks) => void;
+  openCrimsonBook: () => boolean;
+  isCrimsonBookOpen: () => boolean;
+  syncCrimsonBookState: (
+    keyCollected: boolean,
+    tapeCollected: boolean,
+    resetClosed?: boolean,
+  ) => void;
   handlePointerClick: (raycaster: THREE.Raycaster) => boolean;
   syncPuzzleBoxState: (unlocked: boolean, lensCollected: boolean) => void;
   update: (dt: number) => void;
@@ -48,9 +63,11 @@ export function createInspectionStage(
 
   const localTextures: THREE.CanvasTexture[] = [];
   let puzzleBoxCallbacks: PuzzleBoxInspectCallbacks = {};
+  let crimsonBookCallbacks: CrimsonBookInspectCallbacks = {};
   let puzzleBoxCtrl: PuzzleBoxController | null = null;
   let lensBoxCtrl: PuzzleBoxController | null = null;
   let oilCanCtrl: OilCanController | null = null;
+  let crimsonBookCtrl: CrimsonBookController | null = null;
 
   const builders: Partial<Record<Inspect3DItemId, () => THREE.Group>> = {
     clue_photo: () => buildPhotoInspectMesh(textures),
@@ -99,9 +116,19 @@ export function createInspectionStage(
     study_doctor_note: () => buildStudyDoctorNoteInspectMesh(textures),
     archive_ledger: () => buildArchiveLedgerInspectMesh(textures),
     rusty_kitchen_key: () => buildRustyKitchenKeyInspectMesh(),
-    crimson_morse_book: () => buildCrimsonMorseBookInspectMesh(textures),
+    crimson_morse_book: () => {
+      if (!crimsonBookCtrl) {
+        crimsonBookCtrl = createCrimsonBookController(textures, localTextures, {
+          onOpenBook: () => crimsonBookCallbacks.onOpenBook?.(),
+          onCollectItem: (itemId) => crimsonBookCallbacks.onCollectItem?.(itemId),
+        });
+      }
+      return crimsonBookCtrl.root;
+    },
+    morse_cassette_tape: () => buildMorseCassetteTapeInspectMesh(localTextures),
     kitchen_counter_note: () => buildKitchenCounterNoteInspectMesh(localTextures),
     kitchen_morse_chart: () => buildMorseChartInspectMesh(localTextures),
+    morse_code_guide: () => buildMorseChartInspectMesh(localTextures),
     iron_crowbar: () => buildIronCrowbarInspectMesh(),
     brass_stairwell_key: () => buildBrassStairwellKeyInspectMesh(),
     golden_pocket_watch: () => buildWatchInspectWrapper(localTextures),
@@ -163,14 +190,16 @@ export function createInspectionStage(
         itemId === 'study_doctor_note' ||
         itemId === 'crimson_morse_book' ||
         itemId === 'kitchen_counter_note' ||
-        itemId === 'kitchen_morse_chart'
+        itemId === 'kitchen_morse_chart' ||
+        itemId === 'morse_code_guide'
           ? 7.6
           : 6.4;
       noteRollZ = 0;
       if (
         itemId === 'study_doctor_note' ||
         itemId === 'kitchen_counter_note' ||
-        itemId === 'kitchen_morse_chart'
+        itemId === 'kitchen_morse_chart' ||
+        itemId === 'morse_code_guide'
       ) {
         // Present flat and crystal-clear directly toward the player
         itemContainer.rotation.set(0.03, 0, 0);
@@ -193,10 +222,48 @@ export function createInspectionStage(
     puzzleBoxCallbacks = { ...callbacks };
   };
 
+  const setCrimsonBookCallbacks = (callbacks: CrimsonBookInspectCallbacks) => {
+    crimsonBookCallbacks = { ...callbacks };
+  };
+
+  const openCrimsonBook = (): boolean => {
+    if (!crimsonBookCtrl) return false;
+    const opened = crimsonBookCtrl.openBook();
+    if (opened && activeId === 'crimson_morse_book') {
+      // Gently align face-on so both hidden items inside the hollow cavity are effortless to see & click
+      itemContainer.rotation.set(0.08, -0.04, 0);
+    }
+    return opened;
+  };
+
+  const isCrimsonBookOpen = (): boolean => {
+    return crimsonBookCtrl?.isOpen() ?? false;
+  };
+
+  const syncCrimsonBookState = (
+    keyCollected: boolean,
+    tapeCollected: boolean,
+    resetClosed = false,
+  ) => {
+    prebuildItem('crimson_morse_book');
+    crimsonBookCtrl?.syncState(keyCollected, tapeCollected, resetClosed);
+  };
+
   const handlePointerClick = (raycaster: THREE.Raycaster): boolean => {
-    if (activeId !== 'locked_box' || !puzzleBoxCtrl) return false;
-    root.updateMatrixWorld(true);
-    return puzzleBoxCtrl.onPointerClick(raycaster);
+    if (activeId === 'locked_box' && puzzleBoxCtrl) {
+      root.updateMatrixWorld(true);
+      return puzzleBoxCtrl.onPointerClick(raycaster);
+    }
+    if (activeId === 'crimson_morse_book' && crimsonBookCtrl) {
+      root.updateMatrixWorld(true);
+      const wasOpen = crimsonBookCtrl.isOpen();
+      const handled = crimsonBookCtrl.onPointerClick(raycaster);
+      if (handled && !wasOpen && crimsonBookCtrl.isOpen()) {
+        itemContainer.rotation.set(0.08, -0.04, 0);
+      }
+      return handled;
+    }
+    return false;
   };
 
   const syncPuzzleBoxState = (unlocked: boolean, lensCollected: boolean) => {
@@ -213,6 +280,7 @@ export function createInspectionStage(
     puzzleBoxCtrl?.update(dt);
     lensBoxCtrl?.update(dt);
     oilCanCtrl?.update(dt);
+    crimsonBookCtrl?.update(dt);
   };
 
   const rotateBy = (dx: number, dy: number) => {
@@ -263,6 +331,7 @@ export function createInspectionStage(
     lensBoxCtrl = null;
     oilCanCtrl?.dispose();
     oilCanCtrl = null;
+    crimsonBookCtrl = null;
     Object.entries(models).forEach(([id, g]) => {
       if (!g || id === 'locked_box' || id === 'smoked_lens' || id === 'brass_oil_can') return;
       g.traverse((obj) => {
@@ -282,6 +351,10 @@ export function createInspectionStage(
     getItemGroup,
     setActiveItem,
     setPuzzleBoxCallbacks,
+    setCrimsonBookCallbacks,
+    openCrimsonBook,
+    isCrimsonBookOpen,
+    syncCrimsonBookState,
     handlePointerClick,
     syncPuzzleBoxState,
     update,
@@ -574,8 +647,186 @@ function buildRustyKitchenKeyInspectMesh(): THREE.Group {
   return g;
 }
 
-function buildCrimsonMorseBookInspectMesh(textures: ProceduralTexturePack): THREE.Group {
+function createCassetteLabelTexture(
+  localTextures: THREE.CanvasTexture[],
+): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d')!;
+
+  // Aged cream-ivory magnetic tape label cardstock
+  const bg = ctx.createLinearGradient(0, 0, 512, 256);
+  bg.addColorStop(0, '#ddd2b8');
+  bg.addColorStop(0.6, '#cbbca0');
+  bg.addColorStop(1, '#b6a586');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, 512, 256);
+
+  // Vintage dark crimson & charcoal stripe bands across top
+  ctx.fillStyle = '#5c1e1b';
+  ctx.fillRect(0, 14, 512, 24);
+  ctx.fillStyle = '#241e1a';
+  ctx.fillRect(0, 44, 512, 7);
+
+  // Subtle ruled handwriting lines (intentionally unlabeled/weathered — zero spoilers)
+  ctx.strokeStyle = 'rgba(46, 36, 28, 0.34)';
+  ctx.lineWidth = 2;
+  for (let y = 78; y <= 122; y += 22) {
+    ctx.beginPath();
+    ctx.moveTo(28, y);
+    ctx.lineTo(484, y);
+    ctx.stroke();
+  }
+
+  ctx.fillStyle = 'rgba(42, 32, 24, 0.72)';
+  ctx.font = '700 22px Georgia, serif';
+  ctx.textAlign = 'left';
+  ctx.fillText('SIDE A', 28, 100);
+  ctx.textAlign = 'right';
+  ctx.font = '600 18px monospace';
+  ctx.fillText('C-60 · LOW NOISE', 484, 100);
+
+  // Dark cutout area around tape window
+  ctx.fillStyle = '#181615';
+  ctx.fillRect(108, 134, 296, 86);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  localTextures.push(tex);
+  return tex;
+}
+
+function buildMorseCassetteTapeInspectMesh(
+  localTextures: THREE.CanvasTexture[],
+): THREE.Group {
   const g = new THREE.Group();
+
+  const shellMat = new THREE.MeshStandardMaterial({
+    color: 0x202023,
+    roughness: 0.56,
+    metalness: 0.16,
+  });
+  const darkTrimMat = new THREE.MeshStandardMaterial({
+    color: 0x131316,
+    roughness: 0.72,
+    metalness: 0.1,
+  });
+  const reelMat = new THREE.MeshStandardMaterial({
+    color: 0xd8ccb4,
+    roughness: 0.58,
+    metalness: 0.08,
+  });
+  const tapeRollMat = new THREE.MeshStandardMaterial({
+    color: 0x3b2316,
+    roughness: 0.38,
+    metalness: 0.25,
+  });
+  const windowGlassMat = new THREE.MeshStandardMaterial({
+    color: 0x2a2f34,
+    roughness: 0.18,
+    metalness: 0.15,
+    transparent: true,
+    opacity: 0.45,
+  });
+  const screwMat = new THREE.MeshStandardMaterial({
+    color: 0x9e9588,
+    roughness: 0.35,
+    metalness: 0.85,
+  });
+
+  // Main cassette shell (standard 100mm x 64mm x 12mm scaled up for clear 360° view)
+  const shell = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.122, 0.022), shellMat);
+  g.add(shell);
+
+  // Label plates on front & back
+  const labelTex = createCassetteLabelTexture(localTextures);
+  const labelMat = new THREE.MeshStandardMaterial({
+    map: labelTex,
+    roughness: 0.86,
+    metalness: 0.02,
+    emissive: new THREE.Color(0x1f1912),
+    emissiveMap: labelTex,
+    emissiveIntensity: 0.18,
+  });
+  const frontLabel = new THREE.Mesh(new THREE.PlaneGeometry(0.166, 0.086), labelMat);
+  frontLabel.position.set(0, 0.008, 0.0116);
+  g.add(frontLabel);
+
+  const backLabel = new THREE.Mesh(new THREE.PlaneGeometry(0.166, 0.086), labelMat);
+  backLabel.rotation.y = Math.PI;
+  backLabel.position.set(0, 0.008, -0.0116);
+  g.add(backLabel);
+
+  // Recessed central magnetic tape window & twin reels
+  const windowBack = new THREE.Mesh(new THREE.BoxGeometry(0.098, 0.032, 0.024), darkTrimMat);
+  windowBack.position.set(0, -0.006, 0);
+  g.add(windowBack);
+
+  [-0.034, 0.034].forEach((rx, idx) => {
+    const tapePack = new THREE.Mesh(
+      new THREE.CylinderGeometry(idx === 0 ? 0.017 : 0.013, idx === 0 ? 0.017 : 0.013, 0.0248, 18),
+      tapeRollMat,
+    );
+    tapePack.rotation.x = Math.PI / 2;
+    tapePack.position.set(rx, -0.006, 0);
+    g.add(tapePack);
+
+    const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.0095, 0.0095, 0.0254, 14), reelMat);
+    hub.rotation.x = Math.PI / 2;
+    hub.position.set(rx, -0.006, 0);
+    g.add(hub);
+
+    const hole = new THREE.Mesh(new THREE.CylinderGeometry(0.0052, 0.0052, 0.026, 10), darkTrimMat);
+    hole.rotation.x = Math.PI / 2;
+    hole.position.set(rx, -0.006, 0);
+    g.add(hole);
+  });
+
+  const frontWindow = new THREE.Mesh(new THREE.PlaneGeometry(0.094, 0.028), windowGlassMat);
+  frontWindow.position.set(0, -0.006, 0.0128);
+  g.add(frontWindow);
+
+  // Raised bottom trapezoidal tape-head bridge
+  const bottomBridge = new THREE.Mesh(new THREE.BoxGeometry(0.126, 0.024, 0.026), darkTrimMat);
+  bottomBridge.position.set(0, -0.049, 0);
+  g.add(bottomBridge);
+
+  // Four tiny corner casing screws
+  [
+    [-0.082, 0.048],
+    [0.082, 0.048],
+    [-0.082, -0.048],
+    [0.082, -0.048],
+  ].forEach(([sx, sy]) => {
+    const screw = new THREE.Mesh(new THREE.CylinderGeometry(0.0032, 0.0032, 0.0232, 8), screwMat);
+    screw.rotation.x = Math.PI / 2;
+    screw.position.set(sx, sy, 0);
+    g.add(screw);
+  });
+
+  return g;
+}
+
+interface CrimsonBookController {
+  root: THREE.Group;
+  openBook: () => boolean;
+  isOpen: () => boolean;
+  syncState: (keyCollected: boolean, tapeCollected: boolean, resetClosed?: boolean) => void;
+  onPointerClick: (raycaster: THREE.Raycaster) => boolean;
+  update: (dt: number) => void;
+}
+
+function createCrimsonBookController(
+  textures: ProceduralTexturePack,
+  localTextures: THREE.CanvasTexture[],
+  callbacks: CrimsonBookInspectCallbacks,
+): CrimsonBookController {
+  const root = new THREE.Group();
+  const bookGroup = new THREE.Group();
+  root.add(bookGroup);
+
   const crimsonLeatherMat = new THREE.MeshStandardMaterial({
     color: 0x4b0f15,
     roughness: 0.72,
@@ -584,17 +835,32 @@ function buildCrimsonMorseBookInspectMesh(textures: ProceduralTexturePack): THRE
   const coverFaceMat = new THREE.MeshStandardMaterial({
     map: textures.crimsonMorseCoverColor,
     bumpMap: textures.crimsonMorseCoverBump,
-    bumpScale: 0.018,
+    bumpScale: 0.012,
     roughness: 0.68,
     metalness: 0.08,
     emissive: new THREE.Color(0x280d0e),
     emissiveMap: textures.crimsonMorseCoverColor,
     emissiveIntensity: 0.22,
   });
+  const endpaperMat = new THREE.MeshStandardMaterial({
+    color: 0xc9b997,
+    roughness: 0.92,
+    metalness: 0.0,
+  });
   const pagesMat = new THREE.MeshStandardMaterial({
     color: 0xc2b08d,
     roughness: 0.94,
     metalness: 0.0,
+  });
+  const cavityWallMat = new THREE.MeshStandardMaterial({
+    color: 0x9b896a,
+    roughness: 0.96,
+    metalness: 0.0,
+  });
+  const cavityFloorMat = new THREE.MeshStandardMaterial({
+    color: 0x2c1b15,
+    roughness: 0.92,
+    metalness: 0.04,
   });
   const brassMat = new THREE.MeshStandardMaterial({
     color: 0x9b7a3d,
@@ -602,46 +868,233 @@ function buildCrimsonMorseBookInspectMesh(textures: ProceduralTexturePack): THRE
     metalness: 0.85,
   });
 
-  // Aged paper block (hollowed-out interior visible slightly along side seam)
-  const pages = new THREE.Mesh(new THREE.BoxGeometry(0.186, 0.256, 0.038), pagesMat);
-  pages.position.x = 0.004;
-  g.add(pages);
-
-  // Heavy crimson leather cover boards
-  const frontBoard = new THREE.Mesh(new THREE.BoxGeometry(0.198, 0.272, 0.006), crimsonLeatherMat);
-  frontBoard.position.z = 0.022;
-  g.add(frontBoard);
-
-  // Scratched Morse code cover plane (· — — — —   · · — — —)
-  const frontFace = new THREE.Mesh(new THREE.PlaneGeometry(0.194, 0.268), coverFaceMat);
-  frontFace.position.z = 0.0256;
-  g.add(frontFace);
-
-  const backBoard = new THREE.Mesh(new THREE.BoxGeometry(0.198, 0.272, 0.006), crimsonLeatherMat);
-  backBoard.position.z = -0.022;
-  g.add(backBoard);
+  // Back leather board
+  const backBoard = new THREE.Mesh(new THREE.BoxGeometry(0.204, 0.278, 0.006), crimsonLeatherMat);
+  backBoard.position.set(0.002, 0, -0.024);
+  bookGroup.add(backBoard);
 
   // Spine with 4 raised binding ribs
-  const spine = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.272, 0.05), crimsonLeatherMat);
-  spine.position.x = -0.097;
-  g.add(spine);
-  [-0.085, -0.028, 0.028, 0.085].forEach((ry) => {
-    const rib = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.009, 0.053), crimsonLeatherMat);
-    rib.position.set(-0.098, ry, 0);
-    g.add(rib);
+  const spine = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.278, 0.054), crimsonLeatherMat);
+  spine.position.set(-0.098, 0, 0);
+  bookGroup.add(spine);
+  [-0.088, -0.03, 0.03, 0.088].forEach((ry) => {
+    const rib = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.009, 0.057), crimsonLeatherMat);
+    rib.position.set(-0.099, ry, 0);
+    bookGroup.add(rib);
   });
 
-  // Brass corner clasps
+  // Hollowed-out inner pages block (4 carved perimeter walls + dark recessed cavity floor)
+  const pageBaseSheet = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.26, 0.006), pagesMat);
+  pageBaseSheet.position.set(0.003, 0, -0.018);
+  bookGroup.add(pageBaseSheet);
+
+  const cavityFloor = new THREE.Mesh(new THREE.PlaneGeometry(0.146, 0.206), cavityFloorMat);
+  cavityFloor.position.set(0.003, 0, -0.0146);
+  bookGroup.add(cavityFloor);
+
+  // Carved page perimeter walls forming the rectangular hollow pocket
+  const leftWall = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.26, 0.038), pagesMat);
+  leftWall.position.set(-0.08, 0, 0.001);
+  bookGroup.add(leftWall);
+
+  const rightWall = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.26, 0.038), pagesMat);
+  rightWall.position.set(0.086, 0, 0.001);
+  bookGroup.add(rightWall);
+
+  const topWall = new THREE.Mesh(new THREE.BoxGeometry(0.144, 0.027, 0.038), pagesMat);
+  topWall.position.set(0.003, 0.1165, 0.001);
+  bookGroup.add(topWall);
+
+  const bottomWall = new THREE.Mesh(new THREE.BoxGeometry(0.144, 0.027, 0.038), pagesMat);
+  bottomWall.position.set(0.003, -0.1165, 0.001);
+  bookGroup.add(bottomWall);
+
+  // Subtle carved-paper inner lip frame for realistic depth
+  const innerRimTop = new THREE.Mesh(new THREE.PlaneGeometry(0.144, 0.036), cavityWallMat);
+  innerRimTop.rotation.x = Math.PI / 2;
+  innerRimTop.position.set(0.003, 0.1028, 0.001);
+  bookGroup.add(innerRimTop);
+
+  const innerRimBot = new THREE.Mesh(new THREE.PlaneGeometry(0.144, 0.036), cavityWallMat);
+  innerRimBot.rotation.x = -Math.PI / 2;
+  innerRimBot.position.set(0.003, -0.1028, 0.001);
+  bookGroup.add(innerRimBot);
+
+  // Two clickable 3D items nested cleanly inside the hollowed compartment
+  const nestedKeyGroup = buildRustyKitchenKeyInspectMesh();
+  nestedKeyGroup.scale.setScalar(0.54);
+  nestedKeyGroup.position.set(0.003, 0.048, -0.004);
+  nestedKeyGroup.rotation.set(0.04, 0.05, -0.12);
+  bookGroup.add(nestedKeyGroup);
+
+  const keyHitProxy = new THREE.Mesh(
+    new THREE.BoxGeometry(0.138, 0.084, 0.044),
+    new THREE.MeshBasicMaterial({ visible: false }),
+  );
+  keyHitProxy.position.set(0.003, 0.048, 0.004);
+  keyHitProxy.userData.crimsonBookItemId = 'rusty_kitchen_key';
+  bookGroup.add(keyHitProxy);
+
+  const nestedTapeGroup = buildMorseCassetteTapeInspectMesh(localTextures);
+  nestedTapeGroup.scale.setScalar(0.62);
+  nestedTapeGroup.position.set(0.003, -0.048, -0.002);
+  nestedTapeGroup.rotation.set(-0.04, 0.04, 0.05);
+  bookGroup.add(nestedTapeGroup);
+
+  const tapeHitProxy = new THREE.Mesh(
+    new THREE.BoxGeometry(0.138, 0.088, 0.044),
+    new THREE.MeshBasicMaterial({ visible: false }),
+  );
+  tapeHitProxy.position.set(0.003, -0.048, 0.004);
+  tapeHitProxy.userData.crimsonBookItemId = 'morse_cassette_tape';
+  bookGroup.add(tapeHitProxy);
+
+  // Hinged Front Cover Pivot anchored directly along the left spine seam
+  const frontCoverPivot = new THREE.Group();
+  frontCoverPivot.position.set(-0.098, 0, 0.024);
+  bookGroup.add(frontCoverPivot);
+
+  const frontBoard = new THREE.Mesh(new THREE.BoxGeometry(0.204, 0.278, 0.006), crimsonLeatherMat);
+  frontBoard.position.set(0.1, 0, 0);
+  frontCoverPivot.add(frontBoard);
+
+  // Clean weathered crimson leather front cover (zero Morse code markings)
+  const frontFace = new THREE.Mesh(new THREE.PlaneGeometry(0.198, 0.272), coverFaceMat);
+  frontFace.position.set(0.1, 0, 0.0036);
+  frontCoverPivot.add(frontFace);
+
+  // Inner marbled/cream endpaper visible when the front cover swings open ~150°
+  const innerEndpaper = new THREE.Mesh(new THREE.PlaneGeometry(0.192, 0.264), endpaperMat);
+  innerEndpaper.rotation.y = Math.PI;
+  innerEndpaper.position.set(0.1, 0, -0.0034);
+  frontCoverPivot.add(innerEndpaper);
+
+  // Brass corner clasps on front cover
   [
-    [0.088, 0.125],
-    [0.088, -0.125],
+    [0.19, 0.128],
+    [0.19, -0.128],
   ].forEach(([cx, cy]) => {
-    const clasp = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.022, 0.052), brassMat);
+    const clasp = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.022, 0.01), brassMat);
     clasp.position.set(cx, cy, 0);
-    g.add(clasp);
+    frontCoverPivot.add(clasp);
   });
 
-  return g;
+  // Generous hit proxy for clicking/tapping the closed book to swing it open
+  const closedHitProxy = new THREE.Mesh(
+    new THREE.BoxGeometry(0.22, 0.29, 0.068),
+    new THREE.MeshBasicMaterial({ visible: false }),
+  );
+  closedHitProxy.position.set(0, 0, 0);
+  bookGroup.add(closedHitProxy);
+
+  const OPEN_ANGLE_RAD = -Math.PI * 0.84; // ~151° open around spine hinge
+  let opened = false;
+  let coverAngle = 0;
+  let shiftX = 0;
+  let keyCollected = false;
+  let tapeCollected = false;
+
+  const applyItemVisibility = () => {
+    nestedKeyGroup.visible = !keyCollected;
+    keyHitProxy.visible = opened && !keyCollected;
+    nestedTapeGroup.visible = !tapeCollected;
+    tapeHitProxy.visible = opened && !tapeCollected;
+    closedHitProxy.visible = !opened;
+  };
+
+  const openBook = (): boolean => {
+    if (opened) return false;
+    opened = true;
+    applyItemVisibility();
+    callbacks.onOpenBook?.();
+    return true;
+  };
+
+  const syncState = (
+    hasKey: boolean,
+    hasTape: boolean,
+    resetClosed = false,
+  ) => {
+    keyCollected = hasKey;
+    tapeCollected = hasTape;
+    if (resetClosed) {
+      opened = false;
+      coverAngle = 0;
+      shiftX = 0;
+      frontCoverPivot.rotation.y = 0;
+      bookGroup.position.x = 0;
+    }
+    applyItemVisibility();
+  };
+
+  const onPointerClick = (raycaster: THREE.Raycaster): boolean => {
+    if (!opened) {
+      const hits = raycaster.intersectObject(bookGroup, true);
+      if (hits.length > 0) {
+        return openBook();
+      }
+      return false;
+    }
+
+    // Only allow picking items once the cover has opened past ~45° so accidental double-taps don't fire immediately
+    if (Math.abs(coverAngle) < 0.78) return false;
+
+    const targets: THREE.Object3D[] = [];
+    if (!keyCollected) targets.push(keyHitProxy, nestedKeyGroup);
+    if (!tapeCollected) targets.push(tapeHitProxy, nestedTapeGroup);
+    if (targets.length === 0) return false;
+
+    const hits = raycaster.intersectObjects(targets, true);
+    if (hits.length === 0) return false;
+
+    for (let i = 0; i < hits.length; i++) {
+      let node: THREE.Object3D | null = hits[i].object;
+      while (node) {
+        if (node === keyHitProxy || node === nestedKeyGroup) {
+          if (!keyCollected) {
+            keyCollected = true;
+            applyItemVisibility();
+            callbacks.onCollectItem?.('rusty_kitchen_key');
+            return true;
+          }
+          break;
+        }
+        if (node === tapeHitProxy || node === nestedTapeGroup) {
+          if (!tapeCollected) {
+            tapeCollected = true;
+            applyItemVisibility();
+            callbacks.onCollectItem?.('morse_cassette_tape');
+            return true;
+          }
+          break;
+        }
+        node = node.parent;
+      }
+    }
+    return false;
+  };
+
+  const update = (dt: number) => {
+    const targetAngle = opened ? OPEN_ANGLE_RAD : 0;
+    coverAngle = THREE.MathUtils.damp(coverAngle, targetAngle, 7.2, dt);
+    frontCoverPivot.rotation.y = coverAngle;
+
+    // Gently shift the book slightly right as the cover swings left so the hollowed pocket stays centered
+    const targetShiftX = opened ? 0.048 : 0;
+    shiftX = THREE.MathUtils.damp(shiftX, targetShiftX, 6.8, dt);
+    bookGroup.position.x = shiftX;
+  };
+
+  applyItemVisibility();
+
+  return {
+    root,
+    openBook,
+    isOpen: () => opened,
+    syncState,
+    onPointerClick,
+    update,
+  };
 }
 
 function createKitchenNoteTexture(localTextures: THREE.CanvasTexture[]): THREE.CanvasTexture {
@@ -751,89 +1204,103 @@ function createScrambledRomanNotebookTexture(
   ctx.lineTo(448, 944);
   ctx.stroke();
 
-  // Outer hand-drawn ink border (no red highlights, no "Morse Code" header)
+  // Outer hand-drawn ink border (uniform faded ink — zero highlighted digits, zero spoilers)
   ctx.strokeStyle = 'rgba(36, 29, 22, 0.42)';
   ctx.lineWidth = 3;
-  ctx.strokeRect(44, 78, 808, 872);
+  ctx.strokeRect(44, 62, 808, 900);
 
-  // Scrambled Roman numerals I through XII mapped to dot-dash symbols
-  // Encodes digits 1..9 and two-digit clock numerals 10, 11, 12 (matching Crimson Book's ·———— ··———)
-  const entries: Array<{ roman: string; groups: string[] }> = [
-    // Left column (scrambled)
-    { roman: 'VII', groups: ['--...'] },
-    { roman: 'III', groups: ['...--'] },
-    { roman: 'XI', groups: ['.----', '.----'] },
-    { roman: 'I', groups: ['.----'] },
-    { roman: 'IX', groups: ['----.'] },
-    { roman: 'V', groups: ['.....'] },
-    // Right column (scrambled)
-    { roman: 'IV', groups: ['....-'] },
-    { roman: 'XII', groups: ['.----', '..---'] },
-    { roman: 'II', groups: ['..---'] },
-    { roman: 'VIII', groups: ['---..'] },
-    { roman: 'VI', groups: ['-....'] },
-    { roman: 'X', groups: ['.----', '-----'] },
+  // Clean header & audio dot/dash legend (بوق کوتاه و بلند)
+  const inkColor = 'rgba(34, 27, 21, 0.86)';
+  const faintInk = 'rgba(34, 27, 21, 0.48)';
+  ctx.fillStyle = inkColor;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = "700 32px 'Vazirmatn', 'IRANSans', 'Tahoma', sans-serif";
+  ctx.fillText('راهنمای کد مورس صوتی', 448, 108);
+
+  ctx.font = "600 22px 'Vazirmatn', 'IRANSans', 'Tahoma', sans-serif";
+  ctx.fillStyle = 'rgba(42, 33, 25, 0.78)';
+  ctx.fillText('نقطه ( · ) = بوق کوتاه     ·     خط‌تیره ( — ) = بوق بلند', 448, 152);
+
+  ctx.strokeStyle = 'rgba(36, 29, 22, 0.36)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(64, 184);
+  ctx.lineTo(832, 184);
+  ctx.stroke();
+
+  // Pure 0-9 audio Morse cipher reference (uniform ink, no 12:00 or 09:30 spoilers)
+  const entries: Array<{ digit: string; persian: string; code: string }> = [
+    // Left column (0–4)
+    { digit: '0', persian: '۰', code: '-----' },
+    { digit: '1', persian: '۱', code: '.----' },
+    { digit: '2', persian: '۲', code: '..---' },
+    { digit: '3', persian: '۳', code: '...--' },
+    { digit: '4', persian: '۴', code: '....-' },
+    // Right column (5–9)
+    { digit: '5', persian: '۵', code: '.....' },
+    { digit: '6', persian: '۶', code: '-....' },
+    { digit: '7', persian: '۷', code: '--...' },
+    { digit: '8', persian: '۸', code: '---..' },
+    { digit: '9', persian: '۹', code: '----.' },
   ];
 
-  // Uniform faded dark ink across every entry (zero red highlights or color-coding)
-  const inkColor = 'rgba(34, 27, 21, 0.84)';
-  const faintInk = 'rgba(34, 27, 21, 0.45)';
-  ctx.fillStyle = inkColor;
-  ctx.strokeStyle = faintInk;
   ctx.direction = 'ltr';
   ctx.textBaseline = 'middle';
 
-  const rowHeight = 132;
-  const startY = 166;
+  const rowHeight = 144;
+  const startY = 258;
 
   for (let i = 0; i < entries.length; i++) {
-    const col = i < 6 ? 0 : 1;
-    const row = i % 6;
+    const col = i < 5 ? 0 : 1;
+    const row = i % 5;
     const baseX = col === 0 ? 74 : 478;
     const cy = startY + row * rowHeight;
     const item = entries[i];
 
-    // Row separator tick
+    // Row separator line
+    ctx.strokeStyle = faintInk;
     ctx.lineWidth = 1.4;
     ctx.beginPath();
-    ctx.moveTo(baseX - 8, cy + 56);
-    ctx.lineTo(baseX + 344, cy + 56);
+    ctx.moveTo(baseX - 8, cy + 62);
+    ctx.lineTo(baseX + 344, cy + 62);
     ctx.stroke();
 
-    // Roman numeral in aged serif font
-    ctx.font = "700 32px 'Georgia', 'Times New Roman', serif";
+    // Latin & Persian digits in uniform dark ink
+    ctx.font = "700 36px 'Georgia', 'Times New Roman', serif";
     ctx.textAlign = 'left';
     ctx.fillStyle = inkColor;
-    ctx.fillText(item.roman, baseX, cy);
+    ctx.fillText(item.digit, baseX, cy);
 
-    // Subtle equals/dash mark
+    ctx.font = "700 30px 'Vazirmatn', 'Tahoma', sans-serif";
+    ctx.fillStyle = 'rgba(42, 33, 25, 0.72)';
+    ctx.fillText(`(${item.persian})`, baseX + 34, cy + 1);
+
+    // Subtle separator dash
     ctx.fillStyle = faintInk;
-    ctx.fillRect(baseX + 76, cy - 1.5, 16, 3);
+    ctx.fillRect(baseX + 96, cy - 1.5, 16, 3);
 
     // Crisp dot & dash symbols rendered purely in uniform faded dark ink
     ctx.fillStyle = inkColor;
-    let cursorX = baseX + 108;
-    const drawOnTwoRows = item.groups.length > 1;
-
-    for (let gIdx = 0; gIdx < item.groups.length; gIdx++) {
-      const code = item.groups[gIdx];
-      const drawY = drawOnTwoRows ? (gIdx === 0 ? cy - 16 : cy + 16) : cy;
-      let gx = drawOnTwoRows ? baseX + 114 : cursorX;
-
-      for (let c = 0; c < code.length; c++) {
-        if (code[c] === '.') {
-          ctx.beginPath();
-          ctx.arc(gx + 5, drawY, 5.2, 0, Math.PI * 2);
-          ctx.fill();
-          gx += 19;
-        } else {
-          ctx.fillRect(gx, drawY - 3.2, 24, 6.4);
-          gx += 32;
-        }
+    let gx = baseX + 128;
+    for (let c = 0; c < item.code.length; c++) {
+      if (item.code[c] === '.') {
+        ctx.beginPath();
+        ctx.arc(gx + 6, cy, 6, 0, Math.PI * 2);
+        ctx.fill();
+        gx += 24;
+      } else {
+        ctx.fillRect(gx, cy - 3.6, 26, 7.2);
+        gx += 36;
       }
-      cursorX = gx + 12;
     }
   }
+
+  // Subtle English audio legend footer
+  ctx.fillStyle = 'rgba(42, 33, 25, 0.72)';
+  ctx.textAlign = 'center';
+  ctx.font = "600 18px 'Georgia', serif";
+  ctx.fillText('DOT ( · ) = SHORT BEEP   ·   DASH ( — ) = LONG BEEP', 448, 926);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;

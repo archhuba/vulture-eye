@@ -36,11 +36,18 @@ export interface NonEuclideanContext {
   getAudioOptions: () => { sfxVolume: number; muted: boolean };
   onPortalOpened: () => void;
   onBehindDoorLocked: () => void;
+  onCctvDoorSoundCue?: (doorAnchor: THREE.Object3D | null) => void;
+  onTvJumpscareStart?: () => void;
+  onTvJumpscareUpdate?: (elapsed: number, dt: number) => void;
+  onTvJumpscareEnd?: () => void;
   onSequenceCompleted: () => void;
 }
 
 const _camDir = new THREE.Vector3();
 const _toDoor = new THREE.Vector3();
+const _toTv = new THREE.Vector3();
+const _tvWorldPos = new THREE.Vector3();
+const _doorWorldPos = new THREE.Vector3();
 
 // Offset aligning Living Room doorway (0, 0.35, -6.0) seamlessly onto Kitchen doorway (4.4, 0.35, -12.58)
 const PORTAL_SHIFT_X = 4.4;
@@ -64,6 +71,15 @@ export class NonEuclideanLivingRoomController {
   private behindDoorLocked = false;
   private cctvStarted = false;
   private cctvDoorUnlockFired = false;
+  private tvDoorSoundFired = false;
+  private tvScarePhase:
+    | 'waiting_door_sound'
+    | 'waiting_look_away'
+    | 'waiting_look_back'
+    | 'silhouette_stare'
+    | 'scare_active'
+    | 'done' = 'waiting_door_sound';
+  private tvScareTimer = 0;
   private confusionTimer = -1;
   private staticFadeOutTimer = -1;
   private shiftedColliders: AABB2D[] = [];
@@ -134,7 +150,32 @@ export class NonEuclideanLivingRoomController {
     this.behindDoorLocked = false;
     this.cctvStarted = true;
     this.cctvDoorUnlockFired = true;
+    this.tvDoorSoundFired = true;
+    this.tvScarePhase = 'done';
+    this.ctx.onTvJumpscareEnd?.();
+    this.ctx.room.showTvShadowSilhouette(false);
+    this.ctx.room.setCctvHoldStaticAfterEnd(false);
     this.ctx.audio.setNonEuclideanLivingRoomActive(false);
+  }
+
+  public notifyCctvDoorSoundCue(): void {
+    if (this.stage !== 'playing_cctv' || this.tvDoorSoundFired) return;
+    this.tvDoorSoundFired = true;
+
+    if (!this.behindDoorLocked) {
+      this.checkBehindDoorTurnLock(0.35);
+    }
+
+    const doorAnchor = this.behindDoorLocked
+      ? this.ctx.room.hallwayDoorAudioAnchor
+      : (this.kitchenDoorGroup ?? this.ctx.room.hallwayDoorAudioAnchor);
+
+    this.ctx.onCctvDoorSoundCue?.(doorAnchor);
+
+    if (this.tvScarePhase === 'waiting_door_sound') {
+      this.tvScarePhase = 'waiting_look_away';
+      this.tvScareTimer = 0;
+    }
   }
 
   public canTriggerFromKitchenExit(): boolean {
@@ -212,6 +253,9 @@ export class NonEuclideanLivingRoomController {
     this.behindDoorLocked = false;
     this.cctvStarted = false;
     this.cctvDoorUnlockFired = false;
+    this.tvDoorSoundFired = false;
+    this.tvScarePhase = 'waiting_door_sound';
+    this.tvScareTimer = 0;
     this.confusionTimer = -1;
     this.staticFadeOutTimer = -1;
 
@@ -376,16 +420,105 @@ export class NonEuclideanLivingRoomController {
     if (this.stage === 'playing_cctv') {
       this.cctvElapsed += dt;
 
-      if (!this.behindDoorLocked && this.cctvElapsed >= 7.5) {
-        this.checkBehindDoorTurnLock(0.25);
+      // Ensure the entrance door snaps quietly into the closed Living Room exit door before 6.5s
+      if (!this.behindDoorLocked && this.cctvElapsed >= 3.5) {
+        this.checkBehindDoorTurnLock(0.3);
       }
 
-      if (this.behindDoorLocked && !this.cctvDoorUnlockFired && this.cctvElapsed >= 8.5) {
-        this.cctvDoorUnlockFired = true;
-        this.unlockHallwayDoorKeepingCctv();
+      // Safety fallback in case video.currentTime stalls or is muted/blocked
+      if (!this.tvDoorSoundFired && this.cctvElapsed >= 6.8) {
+        this.notifyCctvDoorSoundCue();
+      }
+
+      const { camera, playerPos, room } = this.ctx;
+      camera.getWorldDirection(_camDir);
+      const tv = room.tvPosition;
+      const lrPos = room.livingRoomGroup.position;
+      _tvWorldPos.set(tv.x + lrPos.x, tv.y + lrPos.y, tv.z + lrPos.z);
+      _toTv.subVectors(_tvWorldPos, playerPos).normalize();
+      const dotTv = _camDir.dot(_toTv);
+
+      _doorWorldPos.set(
+        this.behindDoorLocked ? 0 : PORTAL_SHIFT_X,
+        1.55,
+        this.behindDoorLocked ? -6.0 : PORTAL_DOOR_Z,
+      );
+      _toDoor.subVectors(_doorWorldPos, playerPos).normalize();
+      const dotDoor = _camDir.dot(_toDoor);
+
+      if (this.tvScarePhase === 'waiting_look_away') {
+        this.tvScareTimer += dt;
+        // Player turns away from TV toward the room door (or glances away cleanly)
+        if (dotTv < 0.32 || dotDoor > 0.42 || (this.tvScareTimer >= 0.7 && dotTv < 0.52)) {
+          this.tvScarePhase = 'waiting_look_back';
+          this.tvScareTimer = 0;
+        } else if (this.tvScareTimer >= 4.2 && dotTv >= 0.42) {
+          // Generous fallback if the player keeps staring directly at the TV after the door cue
+          this.enterTvSilhouetteStare();
+        }
+        return;
+      }
+
+      if (this.tvScarePhase === 'waiting_look_back') {
+        this.tvScareTimer += dt;
+        if (
+          (this.tvScareTimer >= 0.14 && dotTv >= 0.62) ||
+          this.tvScareTimer >= 8.5
+        ) {
+          this.enterTvSilhouetteStare();
+        }
+        return;
+      }
+
+      if (this.tvScarePhase === 'silhouette_stare') {
+        this.tvScareTimer += dt;
+        // Let the player process the quiet shadow silhouette in static for ~1.3s before the face lunge
+        if ((this.tvScareTimer >= 1.3 && dotTv >= 0.45) || this.tvScareTimer >= 1.85) {
+          this.triggerTvOldManJumpscare();
+        }
+        return;
+      }
+
+      if (this.tvScarePhase === 'scare_active') {
+        this.tvScareTimer += dt;
+        this.ctx.onTvJumpscareUpdate?.(this.tvScareTimer, dt);
+        if (this.tvScareTimer >= 0.55) {
+          this.tvScarePhase = 'done';
+          this.ctx.onTvJumpscareEnd?.();
+          room.triggerTvCrtShutoff();
+          if (!this.behindDoorLocked) {
+            this.silentlyLockBehindDoor();
+          }
+          if (!this.cctvDoorUnlockFired) {
+            this.cctvDoorUnlockFired = true;
+            this.unlockHallwayDoorKeepingCctv();
+          }
+        }
+        return;
       }
       return;
     }
+  }
+
+  private enterTvSilhouetteStare(): void {
+    if (
+      this.tvScarePhase === 'silhouette_stare' ||
+      this.tvScarePhase === 'scare_active' ||
+      this.tvScarePhase === 'done'
+    ) {
+      return;
+    }
+    this.tvScarePhase = 'silhouette_stare';
+    this.tvScareTimer = 0;
+    this.ctx.audio.stopCrtCctvHum();
+    this.ctx.room.showTvShadowSilhouette(true);
+  }
+
+  private triggerTvOldManJumpscare(): void {
+    if (this.tvScarePhase === 'scare_active' || this.tvScarePhase === 'done') return;
+    this.tvScarePhase = 'scare_active';
+    this.tvScareTimer = 0;
+    this.ctx.onTvJumpscareStart?.();
   }
 
   private checkBehindDoorTurnLock(minDotThreshold = -0.5): void {
@@ -413,8 +546,12 @@ export class NonEuclideanLivingRoomController {
     this.cctvStarted = true;
     this.stage = 'playing_cctv';
     this.cctvElapsed = 0;
+    this.tvDoorSoundFired = false;
+    this.tvScarePhase = 'waiting_door_sound';
+    this.tvScareTimer = 0;
 
     const { room, audio } = this.ctx;
+    room.setCctvHoldStaticAfterEnd(true);
     const tv = room.tvPosition;
     const tvX = tv.x + room.livingRoomGroup.position.x;
     const tvZ = tv.z + room.livingRoomGroup.position.z;
@@ -603,6 +740,9 @@ export class NonEuclideanLivingRoomController {
   }
 
   public dispose(): void {
+    this.ctx.onTvJumpscareEnd?.();
+    this.ctx.room.showTvShadowSilhouette(false);
+    this.ctx.room.setCctvHoldStaticAfterEnd(false);
     this.ctx.audio.stopCrtCctvHum();
     this.ctx.audio.stopTvStaticLoop();
     disposeLivingRoomCctvVideo(this.ctx.room.livingRoomGroup);

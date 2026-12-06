@@ -94,9 +94,8 @@ function shortestSignedAngle(from: number, to: number): number {
   return diff;
 }
 
-function distToTwelve(cwRad: number): number {
-  const n = normalizeCw(cwRad);
-  return Math.min(n, TWO_PI - n);
+function isNearTop(cwRad: number): boolean {
+  return Math.abs(shortestSignedAngle(cwRad, 0)) <= SNAP_TOLERANCE_RAD;
 }
 
 /**
@@ -430,10 +429,15 @@ export function createGrandfatherClockController(
   };
 
   const syncDigitalReadout = () => {
-    const hVal = Math.round((normalizeCw(state.hourCwRad) / TWO_PI) * 12) % 12;
-    const mVal = Math.round((normalizeCw(state.minuteCwRad) / TWO_PI) * 60) % 60;
-    state.hour = hVal === 0 ? 12 : hVal;
-    state.minute = mVal;
+    if (state.solved) {
+      state.hour = 12;
+      state.minute = 0;
+    } else {
+      const mVal = Math.round((normalizeCw(state.minuteCwRad) / TWO_PI) * 60) % 60;
+      const hVal = Math.round((normalizeCw(state.hourCwRad) / TWO_PI) * 12) % 12;
+      state.hour = hVal === 0 ? 12 : hVal;
+      state.minute = mVal;
+    }
     if (readoutEl) {
       const hh = String(state.hour).padStart(2, '0');
       const mm = String(state.minute).padStart(2, '0');
@@ -552,14 +556,12 @@ export function createGrandfatherClockController(
     syncOverlayButtons();
   };
 
-  const isAtMidnight = () =>
-    distToTwelve(state.hourCwRad) <= SNAP_TOLERANCE_RAD &&
-    distToTwelve(state.minuteCwRad) <= SNAP_TOLERANCE_RAD;
+  const isAtMidnight = () => isNearTop(state.hourCwRad) && isNearTop(state.minuteCwRad);
 
   const checkSolved = (): boolean => {
     if (state.solved || !hasInteracted) return false;
     if (isAtMidnight()) {
-      // Snap both hands cleanly to exact 12:00
+      // Snap both hands cleanly to exact 12:00 (both pointing straight up)
       state.hourCwRad = 0;
       state.minuteCwRad = 0;
       state.hour = 12;

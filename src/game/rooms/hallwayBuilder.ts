@@ -1,6 +1,7 @@
 import * as THREE from 'three';
+import { GRAPHICS_TIER_PROFILES } from '../core/graphicsQuality';
 import type { ProceduralTexturePack } from '../textures';
-import type { HoveredPropInfo, Language } from '../types';
+import type { HoveredPropInfo, Language, ResolvedGraphicsQuality } from '../types';
 import {
   registerPropTarget,
   type AABB2D,
@@ -18,6 +19,7 @@ export interface HallwayResult {
   kitchenDoorBlocker: AABB2D;
   isOnHallwayRugAt: (x: number, z: number) => boolean;
   setHallwayVisible: (visible: boolean) => void;
+  setHallwayGraphicsQuality?: (quality: ResolvedGraphicsQuality) => void;
   toggleStudyDoor: () => boolean;
   closeStudyDoor: (fastSlam?: boolean, permanentLock?: boolean) => boolean;
   isStudyDoorOpen: () => boolean;
@@ -482,6 +484,14 @@ export function buildHallway(
     stairHorrorDoor.dispose();
   };
 
+  const setHallwayGraphicsQuality = (quality: ResolvedGraphicsQuality) => {
+    const profile = GRAPHICS_TIER_PROFILES[quality];
+    hallLightCorner.visible = true;
+    hallLightEast.visible = true;
+    hallLightCorner.intensity = 0.26 * profile.secondaryLightsScale;
+    hallLightEast.intensity = 0.22 * profile.secondaryLightsScale;
+  };
+
   return {
     hallwayGroup,
     hallwayLights,
@@ -491,6 +501,7 @@ export function buildHallway(
     kitchenDoorBlocker,
     isOnHallwayRugAt,
     setHallwayVisible,
+    setHallwayGraphicsQuality,
     toggleStudyDoor,
     closeStudyDoor,
     isStudyDoorOpen: () => studyDoorOpen,
@@ -536,6 +547,7 @@ export interface PostBedroomHallwayResult {
   getHoveredId: () => 'bedroom_exit_door' | 'front_exit_door' | null;
   getHoveredPrompt: (language: Language) => HoveredPropInfo | null;
   interact: (language: Language) => PostBedroomHallwayInteractResult;
+  setGraphicsQuality?: (quality: ResolvedGraphicsQuality) => void;
   update: (elapsed: number, dt: number) => void;
   dispose: () => void;
 }
@@ -1316,6 +1328,20 @@ export function buildPostBedroomStraightHallway(): PostBedroomHallwayResult {
     return { type: 'none' };
   };
 
+  let secondaryLightScale = 1.0;
+  let porchLightScale = 1.0;
+
+  const setGraphicsQuality = (quality: ResolvedGraphicsQuality) => {
+    const profile = GRAPHICS_TIER_PROFILES[quality];
+    secondaryLightScale = profile.secondaryLightsScale;
+    porchLightScale = quality === 'potato' ? 0.68 : 1.0;
+    for (let i = 0; i < lights.length; i++) {
+      lights[i].visible = true;
+      const scale = i === lights.length - 1 ? porchLightScale : secondaryLightScale;
+      lights[i].intensity = baseIntensities[i] * scale;
+    }
+  };
+
   const update = (elapsed: number, dt: number) => {
     if (isDisposed) return;
     bedroomExitHorrorDoor.update(dt);
@@ -1323,12 +1349,14 @@ export function buildPostBedroomStraightHallway(): PostBedroomHallwayResult {
 
     for (let i = 0; i < lights.length; i++) {
       const l = lights[i];
-      if (!l.visible || baseIntensities[i] <= 0) {
+      const scale = i === lights.length - 1 ? porchLightScale : secondaryLightScale;
+      if (!l.visible || baseIntensities[i] <= 0 || scale <= 0) {
         if (l.intensity !== 0) l.intensity = 0;
         continue;
       }
       l.intensity =
         baseIntensities[i] *
+        scale *
         (0.92 + Math.sin(elapsed * (3.1 + i * 0.7) + i * 1.9) * 0.08);
     }
   };
@@ -1377,6 +1405,7 @@ export function buildPostBedroomStraightHallway(): PostBedroomHallwayResult {
     getHoveredId: () => hoveredId,
     getHoveredPrompt,
     interact,
+    setGraphicsQuality,
     update,
     dispose,
   };
