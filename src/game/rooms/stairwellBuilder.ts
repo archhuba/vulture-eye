@@ -670,7 +670,18 @@ export function buildAct3Stairwell(hallwayGroup: THREE.Group): StairwellResult {
     return LOWER_Y + t * totalRise;
   };
 
+  let cachedHallwaySource: AABB2D[] | null = null;
+  let cachedHallwaySourceLen = -1;
+  let cachedPatchedHallwayColliders: AABB2D[] | null = null;
+
   const patchHallwayColliders = (hallwayColliders: AABB2D[]): AABB2D[] => {
+    if (
+      cachedPatchedHallwayColliders &&
+      cachedHallwaySource === hallwayColliders &&
+      cachedHallwaySourceLen === hallwayColliders.length
+    ) {
+      return cachedPatchedHallwayColliders;
+    }
     const patched: AABB2D[] = [];
     for (const c of hallwayColliders) {
       if (
@@ -684,6 +695,9 @@ export function buildAct3Stairwell(hallwayGroup: THREE.Group): StairwellResult {
         patched.push(c);
       }
     }
+    cachedHallwaySource = hallwayColliders;
+    cachedHallwaySourceLen = hallwayColliders.length;
+    cachedPatchedHallwayColliders = patched;
     return patched;
   };
 

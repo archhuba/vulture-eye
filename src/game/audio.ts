@@ -442,7 +442,7 @@ export class AudioManager {
     const ready = await this.ensureContext(true);
     if (!ready || this.disposed) return false;
     if (this.musicMode !== 'act1') {
-      await this.startLobbyTheme();
+      void this.startLobbyTheme();
     }
     return true;
   }

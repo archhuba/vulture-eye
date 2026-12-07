@@ -64,7 +64,7 @@ export const DEFAULT_SETTINGS_STATE: SettingsState = {
 
 type TabId = 'graphics' | 'audio' | 'controls' | 'accessibility';
 
-const QUALITY_OPTS: GraphicsQuality[] = ['auto', 'potato', 'low', 'medium', 'high'];
+const QUALITY_OPTS: GraphicsQuality[] = ['auto', 'potato', 'low', 'medium_low', 'medium', 'high'];
 const SHADOW_OPTS: ShadowQuality[] = ['off', 'soft'];
 
 export const SettingsMenu: React.FC<SettingsMenuProps> = ({

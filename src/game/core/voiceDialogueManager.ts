@@ -470,7 +470,9 @@ async function loadAudioBuffer(
       bufferCache.set(src, decoded);
       return decoded;
     } catch {
-      failedVoiceSrcs.add(src);
+      if (ctx.state === 'running') {
+        failedVoiceSrcs.add(src);
+      }
       return null;
     } finally {
       pendingVoiceLoads.delete(src);

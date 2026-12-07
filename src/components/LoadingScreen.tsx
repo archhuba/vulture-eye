@@ -7,7 +7,7 @@ import {
 } from '../game/core/assetPreloader';
 import { COPY } from '../game/localization';
 import type { Language } from '../game/types';
-import { requestMobileFullscreen } from './OrientationBlockerOverlay';
+import { enterFullscreen } from './OrientationBlockerOverlay';
 
 export interface LoadingScreenProps {
   /** Loading completion percentage (0 to 100), controlled externally by App.tsx */
@@ -49,6 +49,7 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
     getAssetPreloadSnapshot(),
   );
   const fadeTimerRef = useRef<number | null>(null);
+  const enteredRef = useRef<boolean>(false);
 
   useEffect(() => {
     void startFullAssetPreload();
@@ -91,11 +92,12 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
   const blurDeviation = Math.max(0.2, (1 - openFactor) * 2.1);
 
   const handleEnterClick = () => {
-    if (!effectiveReady || isFadingOut) return;
+    if (!effectiveReady || isFadingOut || enteredRef.current) return;
+    enteredRef.current = true;
     setIsFadingOut(true);
 
-    // Request Fullscreen immediately on mobile/touch devices inside the user tap gesture
-    requestMobileFullscreen();
+    // Request Fullscreen cleanly across desktop and mobile inside the user tap gesture
+    enterFullscreen();
 
     // Unlock Web Audio synchronously inside the user gesture before fading out
     onEnterStart?.();
@@ -301,8 +303,14 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
           <button
             type="button"
             disabled={!effectiveReady || isFadingOut}
+            onPointerUp={(e) => {
+              if (e.pointerType !== 'mouse') {
+                handleEnterClick();
+              }
+            }}
             onClick={handleEnterClick}
-            className={`group relative flex min-h-[3.5rem] cursor-pointer flex-col items-center justify-center gap-1.5 border border-[#9ec0df]/35 bg-[#9ec0df]/[0.06] px-10 py-3.5 text-center transition-all duration-500 hover:border-[#9ec0df]/80 hover:bg-[#9ec0df]/15 hover:shadow-[0_0_32px_rgba(158,192,223,0.28)] [@media(max-height:500px)]:min-h-[2.75rem] [@media(max-height:500px)]:gap-1 [@media(max-height:500px)]:px-8 [@media(max-height:500px)]:py-2 ${
+            style={{ touchAction: 'manipulation', WebkitTapHighlightColor: 'transparent' }}
+            className={`group relative flex min-h-[3.5rem] cursor-pointer touch-manipulation flex-col items-center justify-center gap-1.5 border border-[#9ec0df]/35 bg-[#9ec0df]/[0.06] px-10 py-3.5 text-center transition-all duration-500 hover:border-[#9ec0df]/80 hover:bg-[#9ec0df]/15 hover:shadow-[0_0_32px_rgba(158,192,223,0.28)] [@media(max-height:500px)]:min-h-[2.75rem] [@media(max-height:500px)]:gap-1 [@media(max-height:500px)]:px-8 [@media(max-height:500px)]:py-2 ${
               effectiveReady
                 ? 'translate-y-0 opacity-100'
                 : 'pointer-events-none absolute translate-y-2 opacity-0'

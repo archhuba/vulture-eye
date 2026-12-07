@@ -4,7 +4,10 @@ import { LoadingScreen } from './components/LoadingScreen';
 import { MainMenu } from './components/MainMenu';
 import {
   OrientationBlockerOverlay,
+  enterFullscreen,
+  isFullscreenActive,
   isMobilePortraitBlocked,
+  isTouchOrMobileDevice,
   requestMobileFullscreen,
   tryLockLandscapeOrientation,
 } from './components/OrientationBlockerOverlay';
@@ -14,6 +17,7 @@ import {
 } from './components/SettingsMenu';
 import { CheshmEngine, type MenuCameraView } from './game/CheshmEngine';
 import type { CheckpointSaveData } from './game/core/saveManager';
+import { soundManager } from './game/core/soundManager';
 import { COPY } from './game/localization';
 import type {
   GameSettings,
@@ -61,6 +65,7 @@ function loadPersistedSettings(): GameSettings {
       parsed.graphicsQuality === 'auto' ||
       parsed.graphicsQuality === 'potato' ||
       parsed.graphicsQuality === 'low' ||
+      parsed.graphicsQuality === 'medium_low' ||
       parsed.graphicsQuality === 'medium' ||
       parsed.graphicsQuality === 'high'
         ? parsed.graphicsQuality
@@ -242,27 +247,28 @@ export default function App() {
       };
     }
 
-    // Yield initial paint so LoadingScreen appears immediately at 0..25% before WebGL init
+    // Yield two initial paints + a brief delay so LoadingScreen renders smoothly
+    // and asset preloading advances off 0% before synchronous WebGL scene setup runs.
     raf1 = window.requestAnimationFrame(() => {
       if (cancelled) return;
-      const loadingCopy = COPY[settingsRef.current.language].loading;
-      setBootProgress(28);
-      setBootStatus(loadingCopy.building);
+      raf2 = window.requestAnimationFrame(() => {
+        if (cancelled) return;
+        const loadingCopy = COPY[settingsRef.current.language].loading;
+        setBootProgress(28);
+        setBootStatus(loadingCopy.building);
 
-      const tBuild = window.setTimeout(() => {
-        if (cancelled || !mountRef.current) return;
-        engine = new CheshmEngine(mountRef.current, settingsRef.current, (snapshot) => {
-          setHud(snapshot);
-        });
-        engineRef.current = engine;
-        engine.setOrientationBlocked(isMobilePortraitBlocked());
+        const tBuild = window.setTimeout(() => {
+          if (cancelled || !mountRef.current) return;
+          engine = new CheshmEngine(mountRef.current, settingsRef.current, (snapshot) => {
+            setHud(snapshot);
+          });
+          engineRef.current = engine;
+          engine.setOrientationBlocked(isMobilePortraitBlocked());
 
-        setBootProgress(72);
-        setBootStatus(COPY[settingsRef.current.language].loading.shaders);
+          setBootProgress(72);
+          setBootStatus(COPY[settingsRef.current.language].loading.shaders);
 
-        // Allow WebGL pipeline and shaders to render initial frames cleanly
-        raf2 = window.requestAnimationFrame(() => {
-          if (cancelled) return;
+          // Allow WebGL pipeline and shaders to render initial frames cleanly
           const tAudio = window.setTimeout(() => {
             if (cancelled) return;
             setBootProgress(92);
@@ -277,9 +283,9 @@ export default function App() {
             timers.push(tDone);
           }, 180);
           timers.push(tAudio);
-        });
-      }, 60);
-      timers.push(tBuild);
+        }, 180);
+        timers.push(tBuild);
+      });
     });
 
     return () => {
@@ -328,8 +334,7 @@ export default function App() {
 
   const handleStartDive = useCallback(
     (menuSettings: SettingsState, preGameOptions: PreGameOptions) => {
-      requestMobileFullscreen();
-      tryLockLandscapeOrientation();
+      enterFullscreen();
       preGameOptionsRef.current = preGameOptions;
       const next = mergeMenuSettings(menuSettings);
       engineRef.current?.setRunAccessibilityOptions(preGameOptions);
@@ -341,8 +346,7 @@ export default function App() {
 
   const handleContinueGame = useCallback(
     (menuSettings: SettingsState, save: CheckpointSaveData) => {
-      requestMobileFullscreen();
-      tryLockLandscapeOrientation();
+      enterFullscreen();
       preGameOptionsRef.current = {
         hintsEnabled: save.hintsEnabled,
         heartConditionMode: save.heartConditionMode,
@@ -363,19 +367,21 @@ export default function App() {
   }, []);
 
   const handleUnlockAudio = useCallback(() => {
-    requestMobileFullscreen();
-    tryLockLandscapeOrientation();
+    soundManager.unlock();
+    enterFullscreen();
     void engineRef.current?.unlockAudio();
   }, []);
 
   const handleLoadingEnterStart = useCallback(() => {
-    requestMobileFullscreen();
-    tryLockLandscapeOrientation();
+    soundManager.unlock();
+    enterFullscreen();
     void engineRef.current?.unlockAudio();
   }, []);
 
   const handleLoadingEnterComplete = useCallback(() => {
-    tryLockLandscapeOrientation();
+    if (isTouchOrMobileDevice()) {
+      tryLockLandscapeOrientation();
+    }
     setHasEnteredHouse(true);
   }, []);
 
@@ -406,13 +412,15 @@ export default function App() {
 
   useEffect(() => {
     const onFullscreenChange = () => {
-      if (document.fullscreenElement) {
+      if (isFullscreenActive() && isTouchOrMobileDevice()) {
         tryLockLandscapeOrientation();
       }
     };
     document.addEventListener('fullscreenchange', onFullscreenChange);
+    document.addEventListener('webkitfullscreenchange', onFullscreenChange);
     return () => {
       document.removeEventListener('fullscreenchange', onFullscreenChange);
+      document.removeEventListener('webkitfullscreenchange', onFullscreenChange);
     };
   }, []);
 
@@ -541,7 +549,7 @@ export default function App() {
     hud.phase !== 'title';
 
   return (
-    <main className="relative h-screen w-screen overflow-hidden bg-[#07090D]">
+    <main className="relative h-full w-full overflow-hidden bg-[#090a0d]">
       <div
         ref={mountRef}
         className="h-full w-full"

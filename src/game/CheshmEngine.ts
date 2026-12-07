@@ -25,7 +25,7 @@ import {
   isHintItemId,
   type HintDetectionContext,
 } from './core/hintSystem';
-import { InteractionSystem } from './core/interactionSystem';
+import { InteractionSystem, type HoverPromptContext } from './core/interactionSystem';
 import { InventorySystem } from './core/inventorySystem';
 import { NonEuclideanLivingRoomController } from './core/nonEuclideanLivingRoom';
 import { OldManClimaxController } from './core/oldManClimax';
@@ -38,7 +38,7 @@ import {
   matchesActionCode,
   type KeybindsMap,
 } from './core/keybinds';
-import { PlayerController } from './core/playerController';
+import { PlayerController, type PlayerCollisionContext } from './core/playerController';
 import {
   PredictiveStager,
   startUpfrontNetworkCache,
@@ -62,7 +62,7 @@ import {
   setVoiceEventHooks,
   stopActiveVoice,
 } from './core/voiceDialogueManager';
-import { buildAct1LivingRoom, type Act1RoomResult } from './roomBuilder';
+import { buildAct1LivingRoom, type AABB2D, type Act1RoomResult } from './roomBuilder';
 import {
   buildPostBedroomStraightHallway,
   type PostBedroomHallwayResult,
@@ -553,8 +553,72 @@ export class CheshmEngine {
   private pointerDownX = 0;
   private pointerDownY = 0;
 
-  // Raycast & Subtitles
+  // Raycast, Shadow & Loop Caches (zero per-frame allocations)
   private interactionSystem = new InteractionSystem(2.0);
+  private forceShadowMapRefresh = true;
+  private lastHoverUpdateMs = 0;
+  private lastHoverPhase: GamePhase = 'title';
+  private lastHoverInvOpen = false;
+  private readonly isKitchenContainerOpenBound = (containerId: string) =>
+    this.previousZonesUnloaded ? false : this.kitchen.isContainerOpen(containerId);
+  private readonly hoverPromptCtx: HoverPromptContext = {
+    phase: 'title',
+    isBlackout: false,
+    language: 'fa',
+    canAssembleLantern: false,
+    doorUnlocked: false,
+    doorWideOpen: false,
+    hallwaySlamTriggered: false,
+    archiveLedgerCollected: false,
+    studyPermanentlyLocked: false,
+    isStudyDoorOpen: false,
+    isKitchenDoorUnlocked: false,
+    hasKitchenKey: false,
+    isKitchenDoorOpen: false,
+    kitchenClockSolved: false,
+    kitchenRadioHasTape: false,
+    hasCassetteTape: false,
+    kitchenCrowbarAvailable: false,
+    hasCrowbar: false,
+    kitchenSinkGratePried: false,
+    kitchenSinkPryingActive: false,
+    kitchenStairwellKeyTaken: false,
+    isStairwellDoorUnlocked: false,
+    isStairwellDoorOpen: false,
+    isBedroomDoorOpen: false,
+    isKitchenContainerOpen: this.isKitchenContainerOpenBound,
+  };
+  private readonly postHallwayBedroomDoorBlocker: AABB2D = {
+    minX: -1.12,
+    maxX: -0.96,
+    minZ: -20.87,
+    maxZ: -19.83,
+  };
+  private readonly postHallwayOuterBounds = {
+    minX: -9.8,
+    maxX: 21.0,
+    minZ: -26.5,
+    maxZ: -18.0,
+  };
+  private readonly emptyColliders: AABB2D[] = [];
+  private readonly collisionContextScratch: PlayerCollisionContext = {
+    roomColliders: this.emptyColliders,
+    exitDoorBlocker: { minX: 0, maxX: 0, minZ: 0, maxZ: 0 },
+    exitDoorOpen: false,
+    studyDoorBlocker: { minX: 0, maxX: 0, minZ: 0, maxZ: 0 },
+    studyDoorOpen: false,
+    kitchenDoorBlocker: { minX: 0, maxX: 0, minZ: 0, maxZ: 0 },
+    kitchenDoorOpen: false,
+    stairwellDoorBlocker: undefined,
+    stairwellDoorOpen: false,
+    bedroomDoorBlocker: undefined,
+    bedroomDoorOpen: false,
+    studyColliders: null,
+    kitchenColliders: null,
+    stairwellColliders: null,
+    bedroomColliders: null,
+    outerBounds: undefined,
+  };
   private subtitle: SubtitleState | null = null;
   private lastHudPushTime = 0;
   private cluesRead = new Set<string>();
@@ -638,6 +702,9 @@ export class CheshmEngine {
     this.renderer.shadowMap.enabled =
       !this.isSoftwareGl && initialProfile.shadowsAllowed && this.settings.shadows !== 'off';
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.autoUpdate = false;
+    this.renderer.shadowMap.needsUpdate = true;
+    this.forceShadowMapRefresh = true;
 
     const canvas = this.renderer.domElement;
     canvas.style.width = '100%';
@@ -1920,6 +1987,7 @@ export class CheshmEngine {
         savedFrustumCulled[i].obj.frustumCulled = savedFrustumCulled[i].frustumCulled;
       }
       this.renderer.shadowMap.needsUpdate = true;
+      this.forceShadowMapRefresh = true;
       this.scene.updateMatrixWorld(true);
     }
   }
@@ -2044,7 +2112,9 @@ export class CheshmEngine {
 
     this.renderer.shadowMap.enabled = nextShadowsEnabled;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.autoUpdate = false;
     this.renderer.shadowMap.needsUpdate = true;
+    this.forceShadowMapRefresh = true;
 
     return { shadowStateChanged, meshesToSync };
   }
@@ -2961,7 +3031,7 @@ export class CheshmEngine {
     this.playerPos.copy(_diveEndPos);
     this.yaw = 0;
     this.pitch = -0.04;
-    _diveEndQuat.setFromEuler(new THREE.Euler(this.pitch, this.yaw, 0, 'YXZ'));
+    _diveEndQuat.setFromEuler(_dipEuler.set(this.pitch, this.yaw, 0, 'YXZ'));
 
     this.phase = 'diving';
     this.diveElapsed = 0;
@@ -5515,7 +5585,8 @@ export class CheshmEngine {
     this.pushHudSnapshot(true);
   }
 
-  private getCollisionContext() {
+  private getCollisionContext(): PlayerCollisionContext {
+    const ctx = this.collisionContextScratch;
     if (this.previousZonesUnloaded) {
       const postHallwayActive =
         this.zoneManager.isZoneActive('post_bedroom_hallway') && this.postBedroomHallway !== null;
@@ -5534,56 +5605,47 @@ export class CheshmEngine {
           ? (this.cachedOpenBedroomColliders ?? this.oldManRoom.colliders)
           : this.oldManRoom.colliders
         : null;
-      return {
-        roomColliders: postHallwayActive ? this.postBedroomHallway!.colliders : [],
-        exitDoorBlocker: this.room.exitDoorBlocker,
-        exitDoorOpen: true,
-        studyDoorBlocker: this.room.studyDoorBlocker,
-        studyDoorOpen: true,
-        kitchenDoorBlocker: this.room.kitchenDoorBlocker,
-        kitchenDoorOpen: true,
-        studyColliders: null,
-        kitchenColliders: null,
-        stairwellDoorBlocker: undefined,
-        stairwellDoorOpen: true,
-        bedroomDoorBlocker: postHallwayActive
-          ? { minX: -1.12, maxX: -0.96, minZ: -20.87, maxZ: -19.83 }
-          : undefined,
-        bedroomDoorOpen,
-        stairwellColliders: null,
-        bedroomColliders,
-        outerBounds: postHallwayActive
-          ? { minX: -9.8, maxX: 21.0, minZ: -26.5, maxZ: -18.0 }
-          : undefined,
-      };
+      ctx.roomColliders = postHallwayActive ? this.postBedroomHallway!.colliders : this.emptyColliders;
+      ctx.exitDoorBlocker = this.room.exitDoorBlocker;
+      ctx.exitDoorOpen = true;
+      ctx.studyDoorBlocker = this.room.studyDoorBlocker;
+      ctx.studyDoorOpen = true;
+      ctx.kitchenDoorBlocker = this.room.kitchenDoorBlocker;
+      ctx.kitchenDoorOpen = true;
+      ctx.studyColliders = null;
+      ctx.kitchenColliders = null;
+      ctx.stairwellDoorBlocker = undefined;
+      ctx.stairwellDoorOpen = true;
+      ctx.bedroomDoorBlocker = postHallwayActive ? this.postHallwayBedroomDoorBlocker : undefined;
+      ctx.bedroomDoorOpen = bedroomDoorOpen;
+      ctx.stairwellColliders = null;
+      ctx.bedroomColliders = bedroomColliders;
+      ctx.outerBounds = postHallwayActive ? this.postHallwayOuterBounds : undefined;
+      return ctx;
     }
 
-    const baseCtx = {
-      roomColliders: this.stairwell
-        ? this.stairwell.patchHallwayColliders(this.room.colliders)
-        : this.room.colliders,
-      exitDoorBlocker: this.room.exitDoorBlocker,
-      exitDoorOpen: this.doorWideOpen,
-      studyDoorBlocker: this.room.studyDoorBlocker,
-      studyDoorOpen: this.room.isStudyDoorOpen(),
-      kitchenDoorBlocker: this.room.kitchenDoorBlocker,
-      kitchenDoorOpen: this.room.isKitchenDoorOpen(),
-      studyColliders: this.zoneManager.isZoneActive('study') ? this.study.colliders : null,
-      kitchenColliders: this.zoneManager.isZoneActive('kitchen') ? this.kitchen.colliders : null,
-    };
-    const ctx = {
-      ...baseCtx,
-      stairwellDoorBlocker: this.stairwell?.stairwellDoorBlocker,
-      stairwellDoorOpen: this.stairwell?.isStairwellDoorOpen() ?? false,
-      bedroomDoorBlocker: this.stairwell?.bedroomDoorBlocker,
-      bedroomDoorOpen: this.stairwell?.isBedroomDoorOpen() ?? false,
-      stairwellColliders: this.zoneManager.isZoneActive('stairwell')
-        ? this.stairwell.colliders
-        : null,
-      bedroomColliders: this.zoneManager.isZoneActive('bedroom')
-        ? this.oldManRoom.colliders
-        : null,
-    };
+    ctx.roomColliders = this.stairwell
+      ? this.stairwell.patchHallwayColliders(this.room.colliders)
+      : this.room.colliders;
+    ctx.exitDoorBlocker = this.room.exitDoorBlocker;
+    ctx.exitDoorOpen = this.doorWideOpen;
+    ctx.studyDoorBlocker = this.room.studyDoorBlocker;
+    ctx.studyDoorOpen = this.room.isStudyDoorOpen();
+    ctx.kitchenDoorBlocker = this.room.kitchenDoorBlocker;
+    ctx.kitchenDoorOpen = this.room.isKitchenDoorOpen();
+    ctx.studyColliders = this.zoneManager.isZoneActive('study') ? this.study.colliders : null;
+    ctx.kitchenColliders = this.zoneManager.isZoneActive('kitchen') ? this.kitchen.colliders : null;
+    ctx.stairwellDoorBlocker = this.stairwell?.stairwellDoorBlocker;
+    ctx.stairwellDoorOpen = this.stairwell?.isStairwellDoorOpen() ?? false;
+    ctx.bedroomDoorBlocker = this.stairwell?.bedroomDoorBlocker;
+    ctx.bedroomDoorOpen = this.stairwell?.isBedroomDoorOpen() ?? false;
+    ctx.stairwellColliders = this.zoneManager.isZoneActive('stairwell')
+      ? this.stairwell.colliders
+      : null;
+    ctx.bedroomColliders = this.zoneManager.isZoneActive('bedroom')
+      ? this.oldManRoom.colliders
+      : null;
+    ctx.outerBounds = undefined;
     return this.nonEuclideanLivingRoom
       ? this.nonEuclideanLivingRoom.adjustCollisionContext(ctx)
       : ctx;
@@ -7540,90 +7602,134 @@ export class CheshmEngine {
   }
 
   private updatePropRaycast(nowMs: number) {
+    if (this.phase !== 'playing') {
+      this.lastHoverPhase = this.phase;
+      this.lastHoverUpdateMs = 0;
+      const hadAnyHover =
+        this.interactionSystem.hoveredProp !== null ||
+        Boolean(this.chessPuzzle?.isHovered()) ||
+        this.oldManClimax?.getHoveredItem() != null ||
+        this.postBedroomHallway?.getHoveredId() != null ||
+        this.hoveredDroppedItem !== null ||
+        Boolean(this.floorboardPuzzle?.isHovered()) ||
+        this.act4PlayerChairHovered ||
+        Boolean(this.oldManRoom?.act4Interrogation?.isMirrorHovered()) ||
+        Boolean(this.canvasPuzzle?.isHovered());
+      if (!hadAnyHover) return;
+
+      this.hoverPromptCtx.phase = this.phase;
+      const changed = this.interactionSystem.updateRaycast(
+        nowMs,
+        this.camera,
+        this.allInteractables,
+        this.hoverPromptCtx,
+      );
+      const chessHoverChanged = this.chessPuzzle?.updateHover(this.camera, false, false) ?? false;
+      const climaxHoverChanged = this.oldManClimax?.updateHover(this.camera, false, false) ?? false;
+      const postHallwayHoverChanged = this.postBedroomHallway?.updateHover(this.camera, false) ?? false;
+      const droppedHoverChanged = this.updateDroppedItemHover(false);
+      const floorboardHoverChanged = this.floorboardPuzzle?.updateHover(this.camera, false, false) ?? false;
+      const prevAct4ChairHovered = this.act4PlayerChairHovered;
+      this.act4PlayerChairHovered = false;
+      const mirrorHoverChanged =
+        this.oldManRoom?.act4Interrogation?.updateMirrorHover(this.camera, false, false) ?? false;
+      const canvasHoverChanged = this.canvasPuzzle?.updateHover(this.camera, false, false) ?? false;
+
+      if (
+        changed ||
+        chessHoverChanged ||
+        climaxHoverChanged ||
+        postHallwayHoverChanged ||
+        droppedHoverChanged ||
+        floorboardHoverChanged ||
+        prevAct4ChairHovered ||
+        mirrorHoverChanged ||
+        canvasHoverChanged
+      ) {
+        this.pushHudSnapshot(true);
+      }
+      return;
+    }
+
+    const invOpen = this.inventorySystem.isOpen;
+    if (
+      this.lastHoverPhase === 'playing' &&
+      this.lastHoverInvOpen === invOpen &&
+      nowMs - this.lastHoverUpdateMs < 58
+    ) {
+      return;
+    }
+    this.lastHoverPhase = 'playing';
+    this.lastHoverInvOpen = invOpen;
+    this.lastHoverUpdateMs = nowMs;
+
+    const ctx = this.hoverPromptCtx;
+    ctx.phase = this.phase;
+    ctx.isBlackout = this.climaxState === 'blackout';
+    ctx.language = this.settings.language;
+    ctx.canAssembleLantern = this.inventorySystem.canAssembleLantern();
+    ctx.doorUnlocked = this.doorUnlocked;
+    ctx.doorWideOpen = this.doorWideOpen;
+    ctx.hallwaySlamTriggered = this.hallwaySlamTriggered;
+    ctx.archiveLedgerCollected = this.archiveLedgerCollected;
+    ctx.studyPermanentlyLocked = this.studyPermanentlyLocked;
+    ctx.isStudyDoorOpen = this.previousZonesUnloaded ? false : this.room.isStudyDoorOpen();
+    ctx.isKitchenDoorUnlocked = this.inventorySystem.isKitchenDoorUnlocked();
+    ctx.hasKitchenKey = this.inventorySystem.hasKitchenKey();
+    ctx.isKitchenDoorOpen = this.previousZonesUnloaded ? false : this.room.isKitchenDoorOpen();
+    ctx.kitchenClockSolved = this.previousZonesUnloaded
+      ? true
+      : this.kitchen.clockPuzzle.state.solved;
+    ctx.kitchenRadioHasTape = this.kitchenRadioHasTape;
+    ctx.hasCassetteTape = this.inventorySystem.hasItem('morse_cassette_tape');
+    ctx.kitchenCrowbarAvailable =
+      !this.previousZonesUnloaded &&
+      this.kitchen.clockPuzzle.state.compartmentOpen &&
+      !this.kitchen.clockPuzzle.state.pryingToolTaken;
+    ctx.hasCrowbar = this.inventorySystem.hasCrowbar();
+    ctx.kitchenSinkGratePried = this.previousZonesUnloaded
+      ? true
+      : this.kitchen.sinkPuzzle.state.gratePried;
+    ctx.kitchenSinkPryingActive =
+      !this.previousZonesUnloaded && this.kitchen.sinkPuzzle.state.pryingActive;
+    ctx.kitchenStairwellKeyTaken = this.previousZonesUnloaded
+      ? true
+      : this.kitchen.sinkPuzzle.state.stairwellKeyTaken;
+    ctx.isStairwellDoorUnlocked = this.previousZonesUnloaded
+      ? true
+      : (this.stairwell?.isStairwellDoorUnlocked() ?? false);
+    ctx.isStairwellDoorOpen = this.previousZonesUnloaded
+      ? false
+      : (this.stairwell?.isStairwellDoorOpen() ?? false);
+    ctx.isBedroomDoorOpen = this.previousZonesUnloaded
+      ? (this.postBedroomHallway?.isBedroomDoorOpen() ?? false)
+      : (this.stairwell?.isBedroomDoorOpen() ?? false);
+
     const changed = this.interactionSystem.updateRaycast(
       nowMs,
       this.camera,
       this.allInteractables,
-      {
-        phase: this.phase,
-        isBlackout: this.climaxState === 'blackout',
-        language: this.settings.language,
-        canAssembleLantern: this.inventorySystem.canAssembleLantern(),
-        doorUnlocked: this.doorUnlocked,
-        doorWideOpen: this.doorWideOpen,
-        hallwaySlamTriggered: this.hallwaySlamTriggered,
-        archiveLedgerCollected: this.archiveLedgerCollected,
-        studyPermanentlyLocked: this.studyPermanentlyLocked,
-        isStudyDoorOpen: this.previousZonesUnloaded ? false : this.room.isStudyDoorOpen(),
-        isKitchenDoorUnlocked: this.inventorySystem.isKitchenDoorUnlocked(),
-        hasKitchenKey: this.inventorySystem.hasKitchenKey(),
-        isKitchenDoorOpen: this.previousZonesUnloaded ? false : this.room.isKitchenDoorOpen(),
-        kitchenClockSolved: this.previousZonesUnloaded
-          ? true
-          : this.kitchen.clockPuzzle.state.solved,
-        kitchenRadioHasTape: this.kitchenRadioHasTape,
-        hasCassetteTape: this.inventorySystem.hasItem('morse_cassette_tape'),
-        kitchenCrowbarAvailable:
-          !this.previousZonesUnloaded &&
-          this.kitchen.clockPuzzle.state.compartmentOpen &&
-          !this.kitchen.clockPuzzle.state.pryingToolTaken,
-        hasCrowbar: this.inventorySystem.hasCrowbar(),
-        kitchenSinkGratePried: this.previousZonesUnloaded
-          ? true
-          : this.kitchen.sinkPuzzle.state.gratePried,
-        kitchenSinkPryingActive:
-          !this.previousZonesUnloaded && this.kitchen.sinkPuzzle.state.pryingActive,
-        kitchenStairwellKeyTaken: this.previousZonesUnloaded
-          ? true
-          : this.kitchen.sinkPuzzle.state.stairwellKeyTaken,
-        isStairwellDoorUnlocked: this.previousZonesUnloaded
-          ? true
-          : (this.stairwell?.isStairwellDoorUnlocked() ?? false),
-        isStairwellDoorOpen: this.previousZonesUnloaded
-          ? false
-          : (this.stairwell?.isStairwellDoorOpen() ?? false),
-        isBedroomDoorOpen: this.previousZonesUnloaded
-          ? (this.postBedroomHallway?.isBedroomDoorOpen() ?? false)
-          : (this.stairwell?.isBedroomDoorOpen() ?? false),
-        isKitchenContainerOpen: (containerId) =>
-          this.previousZonesUnloaded ? false : this.kitchen.isContainerOpen(containerId),
-      },
+      ctx,
     );
     const climaxActive = this.oldManClimax?.isChoreographyActive() ?? false;
+    const baseCanHover = !climaxActive && !invOpen && !this.interactionSystem.hoveredProp;
     const chessHoverChanged =
-      this.chessPuzzle?.updateHover(
-        this.camera,
-        this.inBedroom,
-        this.phase === 'playing' &&
-          !climaxActive &&
-          !this.inventorySystem.isOpen &&
-          !this.interactionSystem.hoveredProp,
-      ) ?? false;
+      this.chessPuzzle?.updateHover(this.camera, this.inBedroom, baseCanHover) ?? false;
     const climaxHoverChanged =
       this.oldManClimax?.updateHover(
         this.camera,
         this.inBedroom,
-        this.phase === 'playing' &&
-          !climaxActive &&
-          !this.inventorySystem.isOpen &&
-          !this.interactionSystem.hoveredProp &&
-          !(this.chessPuzzle?.isHovered() ?? false),
+        baseCanHover && !(this.chessPuzzle?.isHovered() ?? false),
       ) ?? false;
     const postHallwayHoverChanged =
       this.postBedroomHallway?.updateHover(
         this.camera,
-        this.phase === 'playing' &&
-          !climaxActive &&
-          !this.inventorySystem.isOpen &&
-          !this.interactionSystem.hoveredProp &&
+        baseCanHover &&
           !(this.chessPuzzle?.isHovered() ?? false) &&
           !this.oldManClimax?.getHoveredItem(),
       ) ?? false;
     const droppedHoverChanged = this.updateDroppedItemHover(
-      this.phase === 'playing' &&
-        !climaxActive &&
-        !this.inventorySystem.isOpen &&
-        !this.interactionSystem.hoveredProp &&
+      baseCanHover &&
         !(this.chessPuzzle?.isHovered() ?? false) &&
         !this.oldManClimax?.getHoveredItem() &&
         !this.postBedroomHallway?.getHoveredId(),
@@ -7632,10 +7738,7 @@ export class CheshmEngine {
       this.floorboardPuzzle?.updateHover(
         this.camera,
         this.inBedroom,
-        this.phase === 'playing' &&
-          !climaxActive &&
-          !this.inventorySystem.isOpen &&
-          !this.interactionSystem.hoveredProp &&
+        baseCanHover &&
           !(this.chessPuzzle?.isHovered() ?? false) &&
           !this.oldManClimax?.getHoveredItem() &&
           !this.postBedroomHallway?.getHoveredId() &&
@@ -7645,13 +7748,10 @@ export class CheshmEngine {
     this.act4PlayerChairHovered = false;
     const act4Stage = this.oldManRoom?.act4Interrogation?.getStage();
     const canHoverAct4Chair =
-      this.phase === 'playing' &&
-      !climaxActive &&
-      !this.inventorySystem.isOpen &&
+      baseCanHover &&
       !this.act4PlayerSeated &&
       this.inBedroom &&
       (act4Stage === 'walking_to_bedroom' || act4Stage === 'seated_in_bedroom') &&
-      !this.interactionSystem.hoveredProp &&
       !(this.chessPuzzle?.isHovered() ?? false) &&
       !this.oldManClimax?.getHoveredItem() &&
       !this.postBedroomHallway?.getHoveredId() &&
@@ -7683,11 +7783,8 @@ export class CheshmEngine {
       this.oldManRoom?.act4Interrogation?.updateMirrorHover(
         this.camera,
         this.inBedroom,
-        this.phase === 'playing' &&
-          !climaxActive &&
+        baseCanHover &&
           !this.endingCameraOverride &&
-          !this.inventorySystem.isOpen &&
-          !this.interactionSystem.hoveredProp &&
           !(this.chessPuzzle?.isHovered() ?? false) &&
           !this.oldManClimax?.getHoveredItem() &&
           !this.postBedroomHallway?.getHoveredId() &&
@@ -7699,12 +7796,9 @@ export class CheshmEngine {
       this.canvasPuzzle?.updateHover(
         this.camera,
         !this.previousZonesUnloaded && this.zoneManager.isZoneActive('living_room'),
-        this.phase === 'playing' &&
-          !climaxActive &&
+        baseCanHover &&
           this.climaxState !== 'blackout' &&
           !this.endingCameraOverride &&
-          !this.inventorySystem.isOpen &&
-          !this.interactionSystem.hoveredProp &&
           !(this.chessPuzzle?.isHovered() ?? false) &&
           !this.oldManClimax?.getHoveredItem() &&
           !this.postBedroomHallway?.getHoveredId() &&
@@ -8225,6 +8319,15 @@ export class CheshmEngine {
 
       this.pushHudSnapshot(false);
 
+      if (this.renderer.shadowMap.enabled) {
+        const spot = this.lantern?.spotLight;
+        const lanternLitNow = Boolean(spot && spot.visible && spot.castShadow && spot.intensity > 0.001);
+        if (this.forceShadowMapRefresh || lanternLitNow) {
+          this.renderer.shadowMap.needsUpdate = true;
+          this.forceShadowMapRefresh = false;
+        }
+      }
+
       const currentProfile = GRAPHICS_TIER_PROFILES[this.resolvedQuality];
       const useComposer =
         this.composer &&
@@ -8326,6 +8429,10 @@ export class CheshmEngine {
     if (!this.previousZonesUnloaded) {
       this.room?.disposeExitDoor();
       this.room?.disposeHallwayDoors();
+      if (!this.studyDisposed) {
+        this.study?.dispose();
+        this.studyDisposed = true;
+      }
       this.stairwell?.dispose();
       this.kitchen?.dispose();
     }
@@ -8350,6 +8457,7 @@ export class CheshmEngine {
       }
     });
     this.scene?.environment?.dispose();
+    this.renderer?.renderLists?.dispose();
     this.renderer?.dispose();
     if (canvas && canvas.parentElement === this.container) {
       this.container.removeChild(canvas);

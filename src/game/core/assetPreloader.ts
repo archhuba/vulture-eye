@@ -475,7 +475,7 @@ export function isAssetKnownMissing(url: string): boolean {
 async function resolvePreFlightAssetSizes(): Promise<number[]> {
   const resolved = FULL_ASSET_MANIFEST.map((entry) => entry.expectedBytes);
   const indices = FULL_ASSET_MANIFEST.map((_, idx) => idx);
-  const concurrency = 12;
+  const concurrency = 16;
 
   const runProbeWorker = async () => {
     while (indices.length > 0) {
@@ -494,7 +494,7 @@ async function resolvePreFlightAssetSizes(): Promise<number[]> {
         typeof AbortController !== 'undefined' ? new AbortController() : null;
       const timeoutId =
         controller && typeof window !== 'undefined'
-          ? window.setTimeout(() => controller.abort(), 1500)
+          ? window.setTimeout(() => controller.abort(), 550)
           : null;
 
       try {
@@ -546,9 +546,45 @@ async function streamDownloadSingleAsset(
 
   const downloadTask = (async (): Promise<Blob | null> => {
     let targetExpected = initialExpectedBytes;
+    const controller =
+      typeof AbortController !== 'undefined' ? new AbortController() : null;
+    let timedOut = false;
+    let inactivityTimerId: number | null = null;
+    let hardTimeoutId: number | null = null;
+
+    const resetInactivityTimer = () => {
+      if (!controller || typeof window === 'undefined') return;
+      if (inactivityTimerId !== null) {
+        window.clearTimeout(inactivityTimerId);
+      }
+      inactivityTimerId = window.setTimeout(() => {
+        timedOut = true;
+        try {
+          controller.abort();
+        } catch {
+          // Ignore abort error
+        }
+      }, 15_000);
+    };
+
+    if (controller && typeof window !== 'undefined') {
+      resetInactivityTimer();
+      hardTimeoutId = window.setTimeout(() => {
+        timedOut = true;
+        try {
+          controller.abort();
+        } catch {
+          // Ignore abort error
+        }
+      }, 45_000);
+    }
 
     try {
-      const response = await nativeFetch(path);
+      const response = await nativeFetch(path, {
+        signal: controller?.signal,
+      });
+      resetInactivityTimer();
+
       if (!response.ok) {
         missingAssetUrls.add(path);
         onMeasuredEntryBytes(0);
@@ -580,6 +616,7 @@ async function streamDownloadSingleAsset(
 
         while (true) {
           const { done, value } = await reader.read();
+          resetInactivityTimer();
           if (done) break;
           if (value && value.byteLength > 0) {
             chunks.push(value);
@@ -629,10 +666,16 @@ async function streamDownloadSingleAsset(
 
       return blob;
     } catch {
-      missingAssetUrls.add(path);
+      if (!timedOut) {
+        missingAssetUrls.add(path);
+      }
       onMeasuredEntryBytes(0);
       return null;
     } finally {
+      if (typeof window !== 'undefined') {
+        if (inactivityTimerId !== null) window.clearTimeout(inactivityTimerId);
+        if (hardTimeoutId !== null) window.clearTimeout(hardTimeoutId);
+      }
       inFlightDownloads.delete(path);
     }
   })();
@@ -655,6 +698,13 @@ export function startFullAssetPreload(): Promise<AssetPreloadSnapshot> {
   }
 
   preloadStartedAtMs = performance.now();
+  emitPreloadSnapshot(
+    {
+      downloadedBytes: 0,
+      totalBytes: INITIAL_TOTAL_BYTES,
+    },
+    true,
+  );
 
   fullPreloadPromise = (async (): Promise<AssetPreloadSnapshot> => {
     const preFlightSizes = await resolvePreFlightAssetSizes();
@@ -767,9 +817,19 @@ export function startFullAssetPreload(): Promise<AssetPreloadSnapshot> {
     ]);
 
     // Run registered post-download tasks (e.g. upfront decoding of < 400KB SFX and voice lines)
+    // Guarded with a bounded timeout so suspended iOS WebKit AudioContexts never stall loading completion.
     for (const task of completionCallbacks) {
       try {
-        await task();
+        await Promise.race([
+          Promise.resolve(task()),
+          new Promise<void>((resolve) => {
+            if (typeof window !== 'undefined') {
+              window.setTimeout(resolve, 8_000);
+            } else {
+              resolve();
+            }
+          }),
+        ]);
       } catch {
         // Ignore individual decode failure
       }
@@ -799,20 +859,55 @@ function loadImageElement(src: string): Promise<HTMLImageElement | null> {
     img.crossOrigin = 'anonymous';
     img.decoding = 'async';
 
+    let settled = false;
+    let timeoutId: number | null = null;
+    const finish = (result: HTMLImageElement | null) => {
+      if (settled) return;
+      settled = true;
+      if (timeoutId !== null && typeof window !== 'undefined') {
+        window.clearTimeout(timeoutId);
+      }
+      img.onload = null;
+      img.onerror = null;
+      resolve(result);
+    };
+
+    if (typeof window !== 'undefined') {
+      timeoutId = window.setTimeout(() => finish(null), 6_000);
+    }
+
     img.onload = () => {
       if (img.naturalWidth > 0 && img.naturalHeight > 0) {
-        resolve(img);
+        finish(img);
       } else {
-        resolve(null);
+        finish(null);
       }
     };
 
     img.onerror = () => {
-      resolve(null);
+      finish(null);
     };
 
     img.src = src;
   });
+}
+
+async function decodeImageWithTimeout(img: HTMLImageElement, timeoutMs = 2_500): Promise<void> {
+  if (typeof img.decode !== 'function') return;
+  try {
+    await Promise.race([
+      img.decode(),
+      new Promise<void>((resolve) => {
+        if (typeof window !== 'undefined') {
+          window.setTimeout(resolve, timeoutMs);
+        } else {
+          resolve();
+        }
+      }),
+    ]);
+  } catch {
+    // Ignore decode rejection if onload already succeeded
+  }
 }
 
 /**
@@ -832,13 +927,7 @@ export function preloadMirrorEndingReflectionImage(): Promise<HTMLImageElement |
     const targetSrc = blobUrl ?? MIRROR_ENDING_REFLECTION_URL;
     const loaded = await loadImageElement(targetSrc);
     if (loaded) {
-      if (typeof loaded.decode === 'function') {
-        try {
-          await loaded.decode();
-        } catch {
-          // Ignore decode rejection if onload already succeeded
-        }
-      }
+      await decodeImageWithTimeout(loaded);
       preloadedMirrorEndingImage = loaded;
       mirrorReadyListeners.forEach((cb) => {
         try {
@@ -884,13 +973,7 @@ export function preloadPuzzleCanvasImages(): Promise<void> {
       const targetSrc = blobUrl ?? url;
       const loaded = await loadImageElement(targetSrc);
       if (loaded) {
-        if (typeof loaded.decode === 'function') {
-          try {
-            await loaded.decode();
-          } catch {
-            // Ignore decode error if onload succeeded
-          }
-        }
+        await decodeImageWithTimeout(loaded);
         preloadedPuzzleCanvasImages.set(url, loaded);
       }
     }),
@@ -915,13 +998,7 @@ export function preloadHallwayPaintingImages(): Promise<void> {
       const targetSrc = blobUrl ?? url;
       const loaded = await loadImageElement(targetSrc);
       if (loaded) {
-        if (typeof loaded.decode === 'function') {
-          try {
-            await loaded.decode();
-          } catch {
-            // Ignore decode error if onload succeeded
-          }
-        }
+        await decodeImageWithTimeout(loaded);
         preloadedHallwayPaintingImages.set(url, loaded);
       }
     }),

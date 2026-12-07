@@ -729,6 +729,10 @@ export class SpatialSoundManager {
   private gamePaused = false;
   private sdhCueCallback: ((faCue: string, enCue: string, durationMs?: number) => void) | null = null;
   private lastDoorSdhAt = 0;
+  private iosUnlockDone = false;
+  private htmlAudioUnlockAttempted = false;
+  private gestureListenersInstalled = false;
+  private gestureUnlockHandler: (() => void) | null = null;
 
   public setSdhCueCallback(
     cb: ((faCue: string, enCue: string, durationMs?: number) => void) | null,
@@ -744,6 +748,7 @@ export class SpatialSoundManager {
     for (const [key, def] of Object.entries(SOUND_REGISTRY)) {
       this.registry.set(key, { ...def });
     }
+    this.installGestureUnlock();
   }
 
   /**
@@ -787,13 +792,149 @@ export class SpatialSoundManager {
   }
 
   /**
-   * Resumes the Web Audio context after user interaction (pointer/keyboard gesture).
+   * Installs passive capture-phase gesture listeners for iOS Safari / mobile WebKit
+   * so the very first touch or click unlocks Web Audio hardware playback.
+   */
+  public installGestureUnlock(): void {
+    if (typeof window === 'undefined' || this.gestureListenersInstalled) return;
+    this.gestureListenersInstalled = true;
+
+    const handler = () => {
+      this.unlock();
+    };
+    this.gestureUnlockHandler = handler;
+
+    const opts: AddEventListenerOptions = { capture: true, passive: true };
+    window.addEventListener('touchstart', handler, opts);
+    window.addEventListener('touchend', handler, opts);
+    window.addEventListener('pointerdown', handler, opts);
+    window.addEventListener('click', handler, opts);
+  }
+
+  private removeGestureUnlockListeners(): void {
+    if (typeof window === 'undefined' || !this.gestureListenersInstalled || !this.gestureUnlockHandler) {
+      return;
+    }
+    const handler = this.gestureUnlockHandler;
+    window.removeEventListener('touchstart', handler, true);
+    window.removeEventListener('touchend', handler, true);
+    window.removeEventListener('pointerdown', handler, true);
+    window.removeEventListener('click', handler, true);
+    this.gestureListenersInstalled = false;
+    this.gestureUnlockHandler = null;
+  }
+
+  private configureIosAudioSession(): void {
+    if (typeof navigator === 'undefined') return;
+    try {
+      const nav = navigator as Navigator & {
+        audioSession?: { type?: string };
+      };
+      if (nav.audioSession && nav.audioSession.type !== 'playback') {
+        nav.audioSession.type = 'playback';
+      }
+    } catch {
+      // Ignore browsers without Navigator.audioSession
+    }
+  }
+
+  private primeHtmlAudioElement(): void {
+    if (this.htmlAudioUnlockAttempted || typeof Audio === 'undefined') return;
+    this.htmlAudioUnlockAttempted = true;
+    try {
+      // 1-sample silent PCM WAV data URI to prime HTML5 <audio> playback on iOS WebKit
+      const silentEl = new Audio(
+        'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA',
+      );
+      const htmlEl = silentEl as HTMLAudioElement & { playsInline?: boolean };
+      htmlEl.playsInline = true;
+      silentEl.setAttribute('playsinline', '');
+      silentEl.setAttribute('webkit-playsinline', '');
+      silentEl.preload = 'auto';
+      silentEl.volume = 0.01;
+      const playPromise = silentEl.play();
+      if (playPromise && typeof playPromise.then === 'function') {
+        void playPromise
+          .then(() => {
+            try {
+              silentEl.pause();
+              silentEl.removeAttribute('src');
+            } catch {
+              // Ignore cleanup errors
+            }
+          })
+          .catch(() => {
+            this.htmlAudioUnlockAttempted = false;
+          });
+      }
+    } catch {
+      this.htmlAudioUnlockAttempted = false;
+    }
+  }
+
+  /**
+   * Resumes the Web Audio context and plays a 1-sample silent PCM buffer inside
+   * a user gesture so iOS Safari unlocks hardware audio playback (even with Silent switch).
    */
   public unlock(): void {
+    this.configureIosAudioSession();
     const ctx = this.getAudioContext();
+
     if (ctx && ctx.state === 'suspended') {
-      void ctx.resume().catch(() => {});
+      void ctx
+        .resume()
+        .then(() => {
+          this.applyMasterGain();
+          if (ctx.state === 'running' && this.iosUnlockDone) {
+            this.removeGestureUnlockListeners();
+          }
+        })
+        .catch(() => {});
     }
+
+    if (ctx && ctx.state !== 'closed' && !this.iosUnlockDone) {
+      try {
+        const sampleRate = Math.max(8000, Math.min(48000, ctx.sampleRate || 22050));
+        const silentBuffer = ctx.createBuffer(1, 1, sampleRate);
+        const source = ctx.createBufferSource();
+        source.buffer = silentBuffer;
+        source.connect(ctx.destination);
+        source.onended = () => {
+          try {
+            source.disconnect();
+          } catch {
+            // Ignore cleanup errors
+          }
+          if (ctx.state === 'running') {
+            this.iosUnlockDone = true;
+            this.removeGestureUnlockListeners();
+          }
+        };
+        source.start(0);
+        if (ctx.state === 'running') {
+          this.iosUnlockDone = true;
+          this.removeGestureUnlockListeners();
+        }
+      } catch {
+        // Will retry on next user gesture
+      }
+    } else if (ctx && ctx.state === 'running' && this.iosUnlockDone) {
+      this.removeGestureUnlockListeners();
+    }
+
+    this.primeHtmlAudioElement();
+
+    if (this.activeMusicElement && this.activeMusicElement.paused && this.activeMusicKey) {
+      const musicEl = this.activeMusicElement as HTMLAudioElement & { playsInline?: boolean };
+      musicEl.playsInline = true;
+      musicEl.setAttribute('playsinline', '');
+      musicEl.setAttribute('webkit-playsinline', '');
+      musicEl.preload = 'auto';
+      void musicEl.play().catch(() => {
+        // Ignore if gesture isn't active yet
+      });
+    }
+
     this.applyMasterGain();
   }
 
@@ -1674,7 +1815,11 @@ export class SpatialSoundManager {
       } else {
         targetAudio.setPlaybackRate(1);
       }
-      targetAudio.play();
+      try {
+        targetAudio.play();
+      } catch {
+        // Ignore autoplay race until user gesture unlocks context
+      }
     });
   }
 
@@ -1818,6 +1963,10 @@ export class SpatialSoundManager {
 
     const blobSrc = getCachedAssetBlobUrl(chosenUrl) ?? chosenUrl;
     const el = new Audio(blobSrc);
+    const htmlEl = el as HTMLAudioElement & { playsInline?: boolean };
+    htmlEl.playsInline = true;
+    el.setAttribute('playsinline', '');
+    el.setAttribute('webkit-playsinline', '');
     el.preload = 'auto';
     el.loop = loop;
     el.muted = this.muted;
@@ -2454,7 +2603,10 @@ export class SpatialSoundManager {
         }
         return decoded;
       } catch {
-        if (ctx.state !== 'closed') {
+        // Only blacklist decode failures when AudioContext is actively running so
+        // suspended iOS WebKit pre-gesture decode rejections don't poison SFX URLs.
+        const currentCtx = this.getAudioContext() ?? ctx;
+        if (currentCtx.state === 'running') {
           this.failedUrls.add(url);
         }
         return null;

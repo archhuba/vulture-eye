@@ -2153,11 +2153,25 @@ export function buildLivingRoom(
     }
 
     mirrorGlassMat.clearcoat =
-      quality === 'potato' ? 0 : quality === 'low' ? 0.25 : quality === 'medium' ? 0.55 : 0.75;
+      quality === 'potato'
+        ? 0
+        : quality === 'low'
+          ? 0.25
+          : quality === 'medium_low'
+            ? 0.45
+            : quality === 'medium'
+              ? 0.55
+              : 0.75;
 
     if (!roomBlackout) {
       windowBounce.intensity =
-        quality === 'potato' || quality === 'low' ? 0 : quality === 'medium' ? 1.35 : 1.8;
+        quality === 'potato' || quality === 'low'
+          ? 0
+          : quality === 'medium_low'
+            ? 0.95
+            : quality === 'medium'
+              ? 1.35
+              : 1.8;
       if (currentProfile.secondaryLightsScale <= 0) {
         emberLight.intensity = 0;
       }
@@ -2188,9 +2202,11 @@ export function buildLivingRoom(
       windowBounce.intensity =
         currentQuality === 'potato' || currentQuality === 'low'
           ? 0
-          : currentQuality === 'medium'
-            ? 1.35
-            : 1.8;
+          : currentQuality === 'medium_low'
+            ? 0.95
+            : currentQuality === 'medium'
+              ? 1.35
+              : 1.8;
       moonPlane.visible = true;
       emberBed.visible = true;
       if (tvPoweredOn) {

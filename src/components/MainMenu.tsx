@@ -1,8 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { Maximize2, Minimize2 } from 'lucide-react';
 import { DeveloperNotesModal } from './DeveloperNotesModal';
 import { KeybindRemapperList } from './KeybindRemapperList';
 import {
-  isTouchOrMobileDevice,
+  enterFullscreen,
+  isFullscreenActive,
+  isFullscreenSupported,
   toggleFullscreen,
 } from './OrientationBlockerOverlay';
 import {
@@ -76,6 +79,20 @@ export const MainMenu: React.FC<MainMenuProps> = ({
     saveManager.hasValidSave() ? 'continue' : 'start',
   );
   const [developerNotesOpen, setDeveloperNotesOpen] = useState<boolean>(false);
+  const [isFullscreen, setIsFullscreen] = useState<boolean>(() => isFullscreenActive());
+  const fullscreenSupported = isFullscreenSupported();
+
+  useEffect(() => {
+    const syncFullscreen = () => {
+      setIsFullscreen(isFullscreenActive());
+    };
+    document.addEventListener('fullscreenchange', syncFullscreen);
+    document.addEventListener('webkitfullscreenchange', syncFullscreen);
+    return () => {
+      document.removeEventListener('fullscreenchange', syncFullscreen);
+      document.removeEventListener('webkitfullscreenchange', syncFullscreen);
+    };
+  }, []);
 
   useEffect(() => {
     const syncSave = () => {
@@ -148,6 +165,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
 
   const handleContinue = () => {
     if (isExiting || !savedCheckpoint) return;
+    enterFullscreen();
     setActiveView('main');
     if (onContinueGame) {
       onContinueGame(settingsRef.current, savedCheckpoint);
@@ -161,6 +179,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
 
   const handleStart = () => {
     if (isExiting) return;
+    enterFullscreen();
     setHintsEnabled(true);
     setHeartConditionMode(false);
     setPreGameSetupOpen(true);
@@ -168,6 +187,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
 
   const handleConfirmNewGame = () => {
     if (isExiting) return;
+    enterFullscreen();
     saveManager.clearCheckpoint();
     setSavedCheckpoint(null);
     setPreGameSetupOpen(false);
@@ -303,15 +323,35 @@ export const MainMenu: React.FC<MainMenuProps> = ({
         >
           <span>{audioUnlocked ? menuCopy.audioActive : menuCopy.playAudio}</span>
         </button>
-        {isTouchOrMobileDevice() && (
+        {fullscreenSupported && (
           <button
             type="button"
             onClick={toggleFullscreen}
-            aria-label={isFa ? 'تمام‌صفحه' : 'Toggle Fullscreen'}
-            title={isFa ? 'تمام‌صفحه' : 'Toggle Fullscreen'}
-            className="flex cursor-pointer items-center justify-center border border-white/12 bg-[#07090d]/75 px-2.5 py-1.5 text-xs text-amber-400/90 transition hover:border-amber-500/45 hover:text-[#ede8df] [@media(max-height:520px)]:px-2 [@media(max-height:520px)]:py-1"
+            aria-label={
+              isFa
+                ? isFullscreen
+                  ? 'خروج از تمام‌صفحه'
+                  : 'ورود به تمام‌صفحه'
+                : isFullscreen
+                  ? 'Exit Fullscreen'
+                  : 'Enter Fullscreen'
+            }
+            title={
+              isFa
+                ? isFullscreen
+                  ? 'خروج از تمام‌صفحه'
+                  : 'تمام‌صفحه'
+                : isFullscreen
+                  ? 'Exit Fullscreen'
+                  : 'Fullscreen'
+            }
+            className="flex cursor-pointer items-center justify-center border border-white/12 bg-[#07090d]/75 p-1.5 text-[#b4aca0] transition hover:border-amber-500/45 hover:text-amber-300 [@media(max-height:520px)]:p-1"
           >
-            <span aria-hidden="true">⛶</span>
+            {isFullscreen ? (
+              <Minimize2 className="h-3.5 w-3.5" aria-hidden="true" />
+            ) : (
+              <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
+            )}
           </button>
         )}
       </div>
@@ -680,9 +720,17 @@ export const MainMenu: React.FC<MainMenuProps> = ({
 
       {/* Autoplay Gate */}
       {showAudioGate && !audioUnlocked && !isExiting && (
-        <div
+        <button
+          type="button"
+          aria-label={menuCopy.clickToEnterTitle}
+          onPointerUp={(e) => {
+            if (e.pointerType !== 'mouse') {
+              onUnlockAudio();
+            }
+          }}
           onClick={onUnlockAudio}
-          className="fixed inset-0 z-40 flex h-[100dvh] cursor-pointer items-center justify-center bg-black/80"
+          style={{ touchAction: 'manipulation', WebkitTapHighlightColor: 'transparent' }}
+          className="fixed inset-0 z-40 flex h-[100dvh] w-full cursor-pointer touch-manipulation items-center justify-center border-0 bg-black/80 p-0 text-inherit"
         >
           <div
             dir={isFa ? 'rtl' : 'ltr'}
@@ -698,7 +746,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
               {menuCopy.clickToEnterSub}
             </p>
           </div>
-        </div>
+        </button>
       )}
 
       <DeveloperNotesModal

@@ -59,6 +59,25 @@ export const GRAPHICS_TIER_PROFILES: Record<ResolvedGraphicsQuality, GraphicsTie
     fogDensity: 0.108,
     materialPrecision: 'mediump',
   },
+  medium_low: {
+    tier: 'medium_low',
+    pixelRatioCap: 1.35,
+    mobilePixelRatioCap: 1.25,
+    shadowsAllowed: false,
+    shadowMapSize: 0,
+    dustEnabled: true,
+    dustDensity: 0.45,
+    rainEnabled: true,
+    rainDensity: 0.52,
+    postProcessingEnabled: false,
+    filmGrainEnabled: false,
+    volumetricEnabled: true,
+    secondaryLightsScale: 0.85,
+    anisotropy: 4,
+    envIntensity: 0.032,
+    fogDensity: 0.115,
+    materialPrecision: null,
+  },
   medium: {
     tier: 'medium',
     pixelRatioCap: 1.4,
@@ -179,8 +198,12 @@ export function detectAutoGraphicsTier(
   ) {
     tier = 'potato';
   } else {
-    const isWeakGpu =
-      /Mali-(T|G[345]\d)|Adreno\s*\(TM\)\s*[345]\d\d|Adreno\s*\(TM\)\s*61\d|PowerVR|VideoCore|Intel.*(HD|UHD)\s*Graphics\s*(4|5|6)\d{2}\b|Intel.*Bay Trail|Intel.*Braswell/i.test(
+    const isUltraWeakGpu =
+      /Mali-(T|G[34]\d(?!\d)|G5[0-2](?!\d))|Adreno\s*\(TM\)\s*[345]\d\d|PowerVR|VideoCore|Intel.*(HD|UHD)\s*Graphics\s*(4|5|6)\d{2}\b|Intel.*Bay Trail|Intel.*Braswell/i.test(
+        gpuRenderer,
+      );
+    const isMidLowMobileGpu =
+      /Mali-G(5[3-9]|6\d|7[0-6])(?!\d)|Adreno\s*\(TM\)\s*6[1-3]\d|Xclipse\s*5\d{2}/i.test(
         gpuRenderer,
       );
     const isStrongDesktopGpu =
@@ -188,21 +211,26 @@ export function detectAutoGraphicsTier(
         gpuRenderer,
       );
     const isMidGpu =
-      /Apple\s*GPU|Iris|Radeon|Vega|Adreno\s*\(TM\)\s*(6[4-9]\d|7\d\d)|Mali-G7[7-9]|Mali-G[89]\d|Immortalis|Intel.*UHD|Intel.*Arc/i.test(
+      /Apple\s*GPU|Iris|Radeon|Vega|Adreno\s*\(TM\)\s*(6[4-9]\d|7\d\d)|Mali-G7[7-9]|Mali-G[89]\d|Mali-G[67][12]\d|Immortalis|Intel.*UHD|Intel.*Arc/i.test(
         gpuRenderer,
       );
 
-    if (isWeakGpu) {
+    if (isUltraWeakGpu) {
       tier = isMobile || (deviceMemoryGb !== null && deviceMemoryGb <= 3) || cores <= 4 ? 'potato' : 'low';
     } else if (isStrongDesktopGpu && !isMobile) {
       tier = cores >= 4 && (deviceMemoryGb === null || deviceMemoryGb >= 4) ? 'high' : 'medium';
     } else if (isMobile) {
-      if ((deviceMemoryGb !== null && deviceMemoryGb <= 3) || cores <= 4) {
-        tier = 'potato';
+      if (isMidLowMobileGpu) {
+        tier =
+          deviceMemoryGb !== null && deviceMemoryGb <= 3 && cores <= 4
+            ? 'potato'
+            : 'medium_low';
       } else if (isMidGpu && cores >= 6 && (deviceMemoryGb === null || deviceMemoryGb >= 4)) {
         tier = 'medium';
+      } else if (deviceMemoryGb !== null && deviceMemoryGb <= 3 && cores <= 4) {
+        tier = 'potato';
       } else {
-        tier = 'low';
+        tier = 'medium_low';
       }
     } else if (isMidGpu) {
       if (cores >= 8 && (deviceMemoryGb === null || deviceMemoryGb >= 8) && /M[1-9]|Iris\s*Xe|Radeon/i.test(gpuRenderer)) {

@@ -96,7 +96,7 @@ export interface InventoryItem {
   isHintPaper?: boolean;
 }
 
-export type ResolvedGraphicsQuality = 'potato' | 'low' | 'medium' | 'high';
+export type ResolvedGraphicsQuality = 'potato' | 'low' | 'medium_low' | 'medium' | 'high';
 export type GraphicsQuality = 'auto' | ResolvedGraphicsQuality;
 export type ShadowQuality = 'off' | 'soft';
 

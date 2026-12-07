@@ -49,13 +49,36 @@ export function tryLockLandscapeOrientation(): void {
 }
 
 /**
- * Requests Fullscreen API on touch/mobile devices (with webkitRequestFullscreen fallback)
- * and attempts to lock landscape orientation once fullscreen resolves.
+ * Returns true if the browser exposes the Fullscreen API (desktop, Android, iPadOS).
  */
-export function requestMobileFullscreen(): void {
-  if (typeof document === 'undefined' || !isTouchOrMobileDevice()) return;
+export function isFullscreenSupported(): boolean {
+  if (typeof document === 'undefined') return false;
+  const doc = document as Document & {
+    webkitFullscreenEnabled?: boolean;
+  };
+  const el = document.documentElement as HTMLElement & {
+    webkitRequestFullscreen?: () => Promise<void> | void;
+  };
+  return Boolean(
+    doc.fullscreenEnabled ||
+      doc.webkitFullscreenEnabled ||
+      typeof el.requestFullscreen === 'function' ||
+      typeof el.webkitRequestFullscreen === 'function',
+  );
+}
+
+/**
+ * Safely enters fullscreen across Windows desktop, Android, and Safari (webkit fallback)
+ * inside a user gesture, and attempts landscape orientation lock on mobile devices.
+ * No-ops safely if already in fullscreen.
+ */
+export function enterFullscreen(): void {
+  if (typeof document === 'undefined') return;
+  const isMobile = isTouchOrMobileDevice();
   if (isFullscreenActive()) {
-    tryLockLandscapeOrientation();
+    if (isMobile) {
+      tryLockLandscapeOrientation();
+    }
     return;
   }
   try {
@@ -63,23 +86,44 @@ export function requestMobileFullscreen(): void {
       webkitRequestFullscreen?: () => Promise<void> | void;
     };
     if (typeof el.requestFullscreen === 'function') {
-      void el
-        .requestFullscreen()
-        .then(() => {
-          tryLockLandscapeOrientation();
-        })
-        .catch(() => {
-          tryLockLandscapeOrientation();
-        });
+      const result = el.requestFullscreen() as Promise<void> | undefined;
+      if (result && typeof result.then === 'function') {
+        void result
+          .then(() => {
+            if (isMobile) {
+              tryLockLandscapeOrientation();
+            }
+          })
+          .catch(() => {
+            if (isMobile) {
+              tryLockLandscapeOrientation();
+            }
+          });
+      } else if (isMobile) {
+        tryLockLandscapeOrientation();
+      }
     } else if (typeof el.webkitRequestFullscreen === 'function') {
       el.webkitRequestFullscreen();
-      tryLockLandscapeOrientation();
-    } else {
+      if (isMobile) {
+        tryLockLandscapeOrientation();
+      }
+    } else if (isMobile) {
       tryLockLandscapeOrientation();
     }
   } catch {
-    tryLockLandscapeOrientation();
+    if (isMobile) {
+      tryLockLandscapeOrientation();
+    }
   }
+}
+
+/**
+ * Requests Fullscreen API on touch/mobile devices (with webkitRequestFullscreen fallback)
+ * and attempts to lock landscape orientation once fullscreen resolves.
+ */
+export function requestMobileFullscreen(): void {
+  if (typeof document === 'undefined' || !isTouchOrMobileDevice()) return;
+  enterFullscreen();
 }
 
 /**

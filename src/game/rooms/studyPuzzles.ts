@@ -434,7 +434,9 @@ export function createStudyPuzzles(
         ? 0
         : quality === 'low'
           ? Math.max(1, Math.round(sparkCount * 0.45))
-          : sparkCount;
+          : quality === 'medium_low'
+            ? Math.max(1, Math.round(sparkCount * 0.75))
+            : sparkCount;
     sparkGeo.setDrawRange(0, activeSparkCount);
     if (activeSparkCount === 0) {
       sparkPoints.visible = false;

@@ -2284,6 +2284,7 @@ export function buildAct2Kitchen(textures: ProceduralTexturePack): KitchenRoomRe
       }
 
       // Smoothly animate interactive kitchen drawers & cabinets toward their toggled open/closed states
+      let morseDrawerMoved = false;
       interactiveContainers.forEach((c) => {
         const target = c.isOpen ? 1 : 0;
         if (Math.abs(c.openProgress - target) > 0.0005) {
@@ -2291,14 +2292,24 @@ export function buildAct2Kitchen(textures: ProceduralTexturePack): KitchenRoomRe
           if (Math.abs(c.openProgress - target) <= 0.001) {
             c.openProgress = target;
           }
+          c.applyTransform(c.openProgress);
+          if (c.id === MORSE_DRAWER_ID) {
+            morseDrawerMoved = true;
+          }
         }
-        c.applyTransform(c.openProgress);
       });
 
       // Keep the Morse cipher sheet visible & raycastable ONLY when its drawer is open and uncollected
-      syncMorseSheetVisibility();
-      pendantGroup.rotation.z = THREE.MathUtils.damp(pendantGroup.rotation.z, 0, 5, dt);
-      pendantGroup.rotation.x = THREE.MathUtils.damp(pendantGroup.rotation.x, 0, 5, dt);
+      if (morseDrawerMoved) {
+        syncMorseSheetVisibility();
+      }
+      if (Math.abs(pendantGroup.rotation.z) > 0.0005 || Math.abs(pendantGroup.rotation.x) > 0.0005) {
+        pendantGroup.rotation.z = THREE.MathUtils.damp(pendantGroup.rotation.z, 0, 5, dt);
+        pendantGroup.rotation.x = THREE.MathUtils.damp(pendantGroup.rotation.x, 0, 5, dt);
+      } else if (pendantGroup.rotation.z !== 0 || pendantGroup.rotation.x !== 0) {
+        pendantGroup.rotation.z = 0;
+        pendantGroup.rotation.x = 0;
+      }
 
       const slowWave = Math.sin(elapsed * 1.9) * Math.cos(elapsed * 3.7);
       const jitter = Math.sin(elapsed * 29.4) * Math.cos(elapsed * 43.1);

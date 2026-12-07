@@ -870,6 +870,10 @@ export function buildPostBedroomStraightHallway(maxAnisotropy = 4): PostBedroomH
   const wallTex = trackTex(createHallwayWallpaperTexture(10, 2));
   const runnerTex = trackTex(createHallwayRunnerTexture(10));
   const darkWoodTex = trackTex(createHallwayWoodCanvasTexture('#1c120c', '#0e0805', 2, 2, 4));
+  floorTex.anisotropy = maxAnisotropy;
+  wallTex.anisotropy = maxAnisotropy;
+  runnerTex.anisotropy = maxAnisotropy;
+  darkWoodTex.anisotropy = maxAnisotropy;
 
   const floorMat = trackMat(
     new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.78, metalness: 0.04 }),
