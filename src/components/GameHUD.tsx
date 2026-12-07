@@ -12,6 +12,8 @@ import {
   RotateCcw,
   RotateCw,
   X,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import { EndingOverlay } from './EndingOverlay';
 import { InventoryNotebookOverlay } from './InventoryNotebookOverlay';
@@ -62,6 +64,7 @@ interface GameHUDProps {
   onOpenCrimsonBook: () => void;
   onCloseInspection: () => void;
   onRotateInspection: (dx: number, dy: number) => void;
+  onZoomInspection: (delta: number) => void;
   onCycleLantern: () => void;
   onSelectLanternMode: (mode: LanternMode) => void;
   onInspect: () => void;
@@ -74,7 +77,9 @@ interface GameHUDProps {
   onRotateJigsawPiece: (deltaRad: number) => void;
   onCloseJigsaw: () => void;
   onToggleCrouch: () => void;
+  onToggleFocusZoom: () => void;
   onSelectEndingChoice: (choice: 'awakening' | 'denial') => void;
+  onRequestHint: () => void;
   onReturnToMainMenu: () => void;
   onRestartEternalLoop: () => void;
 }
@@ -93,6 +98,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   onOpenCrimsonBook,
   onCloseInspection,
   onRotateInspection,
+  onZoomInspection,
   onCycleLantern,
   onSelectLanternMode,
   onInspect,
@@ -105,7 +111,9 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   onRotateJigsawPiece,
   onCloseJigsaw,
   onToggleCrouch,
+  onToggleFocusZoom,
   onSelectEndingChoice,
+  onRequestHint,
   onReturnToMainMenu,
   onRestartEternalLoop,
 }) => {
@@ -144,6 +152,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
 
   const inspectDragActive = useRef(false);
   const inspectDragLast = useRef({ x: 0, y: 0 });
+  const inspectPinchDistRef = useRef<number | null>(null);
 
   const setLanguage = (nextLang: Language) => {
     document.documentElement.lang = nextLang;
@@ -599,11 +608,14 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           }}
           className="pointer-events-auto fixed inset-0 z-30 flex h-[100dvh] flex-col justify-between bg-[#04060A]/68 p-5 [@media(max-height:520px)]:p-2 [@media(max-height:500px)]:py-1.5"
           onPointerDown={(e) => {
+            if ((e.target as HTMLElement | null)?.closest('button')) return;
+            if (e.pointerType === 'touch' && inspectPinchDistRef.current !== null) return;
             inspectDragActive.current = true;
             inspectDragLast.current = { x: e.clientX, y: e.clientY };
           }}
           onPointerMove={(e) => {
             if (!inspectDragActive.current) return;
+            if (e.pointerType === 'touch' && inspectPinchDistRef.current !== null) return;
             const dx = e.clientX - inspectDragLast.current.x;
             const dy = e.clientY - inspectDragLast.current.y;
             inspectDragLast.current = { x: e.clientX, y: e.clientY };
@@ -615,27 +627,97 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           onPointerCancel={() => {
             inspectDragActive.current = false;
           }}
+          onWheel={(e) => {
+            const target = e.target as HTMLElement | null;
+            const scrollable = target?.closest('.overflow-y-auto') as HTMLElement | null;
+            if (scrollable && scrollable.scrollHeight > scrollable.clientHeight + 2) {
+              return;
+            }
+            onZoomInspection(e.deltaY < 0 ? 0.14 : -0.14);
+          }}
+          onTouchStart={(e) => {
+            if (e.touches.length === 2) {
+              inspectDragActive.current = false;
+              const dx = e.touches[1].clientX - e.touches[0].clientX;
+              const dy = e.touches[1].clientY - e.touches[0].clientY;
+              inspectPinchDistRef.current = Math.hypot(dx, dy);
+            }
+          }}
+          onTouchMove={(e) => {
+            if (e.touches.length === 2 && inspectPinchDistRef.current !== null) {
+              const dx = e.touches[1].clientX - e.touches[0].clientX;
+              const dy = e.touches[1].clientY - e.touches[0].clientY;
+              const dist = Math.hypot(dx, dy);
+              const diff = dist - inspectPinchDistRef.current;
+              inspectPinchDistRef.current = dist;
+              if (Math.abs(diff) > 2) {
+                onZoomInspection(diff * 0.0045);
+              }
+            }
+          }}
+          onTouchEnd={(e) => {
+            if (e.touches.length < 2) {
+              inspectPinchDistRef.current = null;
+            }
+          }}
+          onTouchCancel={(e) => {
+            if (e.touches.length < 2) {
+              inspectPinchDistRef.current = null;
+            }
+          }}
         >
-          <div className="mx-auto flex w-full max-w-[92vw] shrink-0 items-center justify-between border border-[#E2D6C2]/20 bg-[#090C11]/90 px-5 py-3 sm:max-w-2xl [@media(max-height:520px)]:px-3 [@media(max-height:520px)]:py-1.5 [@media(max-height:500px)]:py-1">
-            <div className="[@media(max-height:500px)]:flex [@media(max-height:500px)]:items-center [@media(max-height:500px)]:gap-3">
-              <h2 className="text-base font-semibold text-[#F3EEE4] [@media(max-height:520px)]:text-sm [@media(max-height:500px)]:text-xs">
+          <div className="mx-auto flex w-full max-w-[92vw] shrink-0 items-center justify-between gap-3 border border-[#E2D6C2]/20 bg-[#090C11]/90 px-5 py-3 sm:max-w-2xl [@media(max-height:520px)]:px-3 [@media(max-height:520px)]:py-1.5 [@media(max-height:500px)]:py-1">
+            <div className="min-w-0 [@media(max-height:500px)]:flex [@media(max-height:500px)]:items-center [@media(max-height:500px)]:gap-3">
+              <h2 className="truncate text-base font-semibold text-[#F3EEE4] [@media(max-height:520px)]:text-sm [@media(max-height:500px)]:text-xs">
                 {hud.activeInspection.title}
               </h2>
               <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-[#E8A246] [@media(max-height:520px)]:text-[10px] [@media(max-height:500px)]:mt-0">
-                <RotateCw className="h-3.5 w-3.5 [@media(max-height:500px)]:h-3 [@media(max-height:500px)]:w-3" />
-                <span>{copy.inspectDragHint}</span>
+                <RotateCw className="h-3.5 w-3.5 shrink-0 [@media(max-height:500px)]:h-3 [@media(max-height:500px)]:w-3" />
+                <span className="truncate">{copy.inspectDragHint}</span>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={onCloseInspection}
-              className="p-1.5 text-[#A9B1BD] hover:text-white [@media(max-height:520px)]:p-1 [@media(max-height:500px)]:p-0.5"
+            <div
+              className="flex shrink-0 items-center gap-1"
+              onPointerDown={(e) => e.stopPropagation()}
             >
-              <X className="h-5 w-5 [@media(max-height:500px)]:h-4 [@media(max-height:500px)]:w-4" />
-            </button>
+              <button
+                type="button"
+                onClick={() => onZoomInspection(-0.18)}
+                aria-label={copy.zoom.inspectZoomOut}
+                title={copy.zoom.inspectZoomOut}
+                className="cursor-pointer border border-[#E2D6C2]/20 bg-[#131822] p-1.5 text-[#C7C0B2] transition-colors hover:border-[#E8A246] hover:text-white [@media(max-height:520px)]:p-1"
+              >
+                <ZoomOut className="h-4 w-4 [@media(max-height:500px)]:h-3.5 [@media(max-height:500px)]:w-3.5" />
+              </button>
+              <span
+                dir="ltr"
+                className="min-w-[40px] text-center font-mono-num text-[11px] text-[#E8A246] [@media(max-height:500px)]:min-w-[34px] [@media(max-height:500px)]:text-[10px]"
+              >
+                {Math.round((hud.inspectZoom ?? 1) * 100)}%
+              </span>
+              <button
+                type="button"
+                onClick={() => onZoomInspection(0.18)}
+                aria-label={copy.zoom.inspectZoomIn}
+                title={copy.zoom.inspectZoomIn}
+                className="cursor-pointer border border-[#E2D6C2]/20 bg-[#131822] p-1.5 text-[#C7C0B2] transition-colors hover:border-[#E8A246] hover:text-white [@media(max-height:520px)]:p-1"
+              >
+                <ZoomIn className="h-4 w-4 [@media(max-height:500px)]:h-3.5 [@media(max-height:500px)]:w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={onCloseInspection}
+                className="ms-1 cursor-pointer p-1.5 text-[#A9B1BD] hover:text-white [@media(max-height:520px)]:p-1 [@media(max-height:500px)]:p-0.5"
+              >
+                <X className="h-5 w-5 [@media(max-height:500px)]:h-4 [@media(max-height:500px)]:w-4" />
+              </button>
+            </div>
           </div>
 
-          <div className="mx-auto flex max-h-[88dvh] w-full max-w-[92vw] flex-col border border-[#E2D6C2]/20 bg-[#090C11]/92 p-5 sm:max-w-xl [@media(max-height:520px)]:max-h-[34dvh] [@media(max-height:520px)]:flex-row [@media(max-height:520px)]:items-center [@media(max-height:520px)]:justify-between [@media(max-height:520px)]:gap-3 [@media(max-height:520px)]:px-3.5 [@media(max-height:520px)]:py-2 [@media(max-height:500px)]:max-h-[25dvh] [@media(max-height:500px)]:px-3 [@media(max-height:500px)]:py-1.5">
+          <div
+            onPointerDown={(e) => e.stopPropagation()}
+            className="mx-auto flex max-h-[88dvh] w-full max-w-[92vw] flex-col border border-[#E2D6C2]/20 bg-[#090C11]/92 p-5 sm:max-w-xl [@media(max-height:520px)]:max-h-[34dvh] [@media(max-height:520px)]:flex-row [@media(max-height:520px)]:items-center [@media(max-height:520px)]:justify-between [@media(max-height:520px)]:gap-3 [@media(max-height:520px)]:px-3.5 [@media(max-height:520px)]:py-2 [@media(max-height:500px)]:max-h-[25dvh] [@media(max-height:500px)]:px-3 [@media(max-height:500px)]:py-1.5"
+          >
             <div className="min-h-0 flex-1 overflow-y-auto">
               <p className="text-sm leading-relaxed text-[#E3DDD0] [@media(max-height:520px)]:text-xs [@media(max-height:520px)]:leading-snug [@media(max-height:500px)]:text-[11px]">
                 {hud.activeInspection.note}
@@ -890,6 +972,22 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             )}
             <button
               type="button"
+              onClick={onToggleFocusZoom}
+              className={`flex h-11 min-w-[88px] items-center justify-center gap-1.5 border px-4 text-xs font-medium transition-colors [@media(max-height:500px)]:h-8 [@media(max-height:500px)]:min-w-[68px] [@media(max-height:500px)]:gap-1 [@media(max-height:500px)]:px-2.5 [@media(max-height:500px)]:text-[11px] ${
+                hud.isFocusZoomed
+                  ? 'border-[#E8A246] bg-[#E8A246] text-[#090C11]'
+                  : 'border-[#E2D6C2]/25 bg-[#0A0D12]/90 text-[#EAE4D7]'
+              }`}
+            >
+              <ZoomIn
+                className={`h-4 w-4 [@media(max-height:500px)]:h-3.5 [@media(max-height:500px)]:w-3.5 ${
+                  hud.isFocusZoomed ? 'text-[#090C11]' : 'text-[#E8A246]'
+                }`}
+              />
+              <span>{copy.zoom.touchZoomLabel}</span>
+            </button>
+            <button
+              type="button"
               onClick={onToggleCrouch}
               className={`flex h-11 min-w-[88px] items-center justify-center gap-1.5 border px-4 text-xs font-medium transition-colors [@media(max-height:500px)]:h-8 [@media(max-height:500px)]:min-w-[68px] [@media(max-height:500px)]:gap-1 [@media(max-height:500px)]:px-2.5 [@media(max-height:500px)]:text-[11px] ${
                 hud.isCrouching
@@ -1067,6 +1165,12 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             onChange={handlePauseSettingsChange}
             onBack={onResume}
             onQuitToMainMenu={onReturnToMainMenu}
+            activeHintStatus={hud.activeHintStatus}
+            hintShortcutLabel={formatKeyCodeLabel(keybinds.requestHint, lang)}
+            onRequestHint={hud.hintsEnabled !== false ? onRequestHint : undefined}
+            currentObjective={
+              hud.caseObjective ? copy.caseObjectives[hud.caseObjective] : undefined
+            }
             resolvedGraphicsQuality={hud.resolvedGraphicsQuality}
             graphicsApplyProgress={hud.graphicsApplyProgress ?? null}
           />

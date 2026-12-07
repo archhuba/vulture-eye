@@ -44,6 +44,7 @@ export interface OldManBedroomResult {
     sfxVolume: number,
     muted: boolean,
   ) => void;
+  setHeartConditionMode?: (enabled: boolean) => void;
   setGraphicsQuality?: (quality: ResolvedGraphicsQuality) => void;
   update: (elapsed: number, dt: number) => void;
   dispose: () => void;
@@ -1120,9 +1121,9 @@ export function buildAct3OldManBedroom(hallwayGroup: THREE.Group): OldManBedroom
   bedGroup.add(postPassingBedGroup);
 
   // Fears-to-Fathom-style Seated Old Man on the East side edge of the mattress facing into the room
-  const seatedOldMan = createOldManCharacter({ pose: 'seated', seatHeight: 0.55 });
+  const seatedOldMan = createOldManCharacter({ pose: 'seated', seatHeight: 0.62 });
   const oldManFigure = seatedOldMan.group;
-  oldManFigure.position.set(0.58, 0.02, 0.24);
+  oldManFigure.position.set(0.76, 0.0, 0.24);
   oldManFigure.rotation.y = Math.PI / 2 - 0.38;
 
   bedGroup.add(oldManFigure);
@@ -1681,7 +1682,7 @@ export function buildAct3OldManBedroom(hallwayGroup: THREE.Group): OldManBedroom
     eastNorthWallCollider,
     { minX: ROOM_MAX_X, maxX: ROOM_MAX_X + 0.25, minZ: -19.83, maxZ: ROOM_MAX_Z + 0.2 },
     // Bed + Old Man silhouette footprint
-    { minX: -4.92, maxX: -3.05, minZ: -24.62, maxZ: -22.38 },
+    { minX: -4.92, maxX: -2.95, minZ: -24.62, maxZ: -22.38 },
     // Nightstand
     { minX: -3.02, maxX: -2.34, minZ: -24.52, maxZ: -23.86 },
     // Chess table & chairs
@@ -1896,7 +1897,20 @@ export function buildAct3OldManBedroom(hallwayGroup: THREE.Group): OldManBedroom
     candleSmokeGroup.visible = true;
   };
 
+  let heartConditionMode = false;
+
+  const setHeartConditionMode = (enabled: boolean) => {
+    heartConditionMode = enabled;
+    if (enabled) {
+      lightningPhase = 0;
+      lightningIntensity = 0;
+      lightningFlashScale = 1.0;
+      lightningLight.intensity = 0;
+    }
+  };
+
   const triggerLightningFlash = (intensity = 2.0) => {
+    if (heartConditionMode) return;
     lightningPhase = 0.001;
     lightningIntensity = intensity;
     lightningFlashScale = Math.max(1.0, intensity);
@@ -2002,8 +2016,12 @@ export function buildAct3OldManBedroom(hallwayGroup: THREE.Group): OldManBedroom
       smokeMat.opacity = 0.36 + Math.sin(elapsed * 2.4) * 0.06;
     }
 
-    // 5. Periodic Lightning Flash & Synchronized Thunder
-    if (lightningPhase > 0) {
+    // 5. Periodic Lightning Flash & Synchronized Thunder (suppressed in Heart Condition Mode)
+    if (heartConditionMode) {
+      lightningPhase = 0;
+      lightningIntensity = 0;
+      lightningFlashScale = 1.0;
+    } else if (lightningPhase > 0) {
       lightningPhase += dt;
       // Double-pulse natural lightning curve (~0.75s total)
       if (lightningPhase < 0.09) {
@@ -2093,6 +2111,7 @@ export function buildAct3OldManBedroom(hallwayGroup: THREE.Group): OldManBedroom
     isDoorLocked: () => doorLockedSilently,
     triggerLightningFlash,
     setAudioEnvironment,
+    setHeartConditionMode,
     setGraphicsQuality,
     update,
     dispose,

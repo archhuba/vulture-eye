@@ -11,7 +11,7 @@ export interface StudyPuzzlesResult {
   isOnStudyRug: (x: number, z: number) => boolean;
   isInsideStudy: (x: number, z: number) => boolean;
   hideNoteMesh: () => void;
-  explodeBulb2: () => void;
+  explodeBulb2: (options?: { quiet?: boolean; immediate?: boolean }) => void;
   isBulb2Exploded: () => boolean;
   collectArchiveLedger: () => void;
   collectScrap: (scrapId: 'study_scrap_1' | 'study_scrap_2' | 'study_scrap_3') => void;
@@ -396,6 +396,11 @@ export function createStudyPuzzles(
   let bulb2Exploded = false;
   let explosionTimer = 0;
   let explosionActive = false;
+  let quietFadeActive = false;
+  let quietFadeTimer = 0;
+  let quietStartLightIntensity = 3.2;
+  let quietStartEmissiveIntensity = 1.1;
+  let quietStartHaloOpacity = 0.42;
   let archiveLedgerCollected = false;
   let hollowBookCollected = false;
   let collapseTriggered = false;
@@ -444,13 +449,15 @@ export function createStudyPuzzles(
   const _tmpBookPos = new THREE.Vector3();
   const _tmpBookQuat = new THREE.Quaternion();
 
-  const explodeBulb2 = () => {
+  const explodeBulb2 = (options?: { quiet?: boolean; immediate?: boolean }) => {
     if (bulb2Exploded) return;
+    const quiet = Boolean(options?.quiet);
+    const immediate = Boolean(options?.immediate);
     bulb2Exploded = true;
-    explosionActive = true;
+    explosionActive = !quiet;
     explosionTimer = 0;
 
-    // Unlock Vulture-marked Archive Ledger & standard hidden scraps (Scrap 1 & Scrap 3) once Bulb 2 explodes.
+    // Unlock Vulture-marked Archive Ledger & standard hidden scraps (Scrap 1 & Scrap 3) once Bulb 2 fails.
     // Note: Scrap 2 stays locked/camouflaged until the player shines the lantern beam directly onto it!
     if (!archiveLedgerCollected) {
       archiveLedgerProxy.userData.lockedByPuzzle = false;
@@ -463,6 +470,29 @@ export function createStudyPuzzles(
         rec.proxy.layers.enable(1);
       }
     });
+
+    if (quiet) {
+      sparkPoints.visible = false;
+      if (immediate) {
+        quietFadeActive = false;
+        bulb2.glassBulb.visible = false;
+        bulb2.filament.visible = false;
+        brokenCollar.visible = true;
+        floorShardsGroup.visible = true;
+        bulb2.light.intensity = 0;
+        bulb2.glassMat.emissiveIntensity = 0;
+        bulb2.haloMat.opacity = 0;
+        bulb2.halo.visible = false;
+      } else {
+        // Heart Condition Mode: gently dim and burn out Bulb 2 without shattering glass, sparks, or arc flash
+        quietFadeActive = true;
+        quietFadeTimer = 0;
+        quietStartLightIntensity = Math.max(0.8, bulb2.light.intensity);
+        quietStartEmissiveIntensity = Math.max(0.35, bulb2.glassMat.emissiveIntensity);
+        quietStartHaloOpacity = Math.max(0.15, bulb2.haloMat.opacity);
+      }
+      return;
+    }
 
     // Shatter the bulb envelope & reveal jagged collar stubs + floor glass scatter
     bulb2.glassBulb.visible = false;
@@ -1026,6 +1056,29 @@ export function createStudyPuzzles(
       }
     }
 
+    if (quietFadeActive) {
+      quietFadeTimer += dt;
+      const t = Math.min(1, quietFadeTimer / 0.9);
+      const remain = Math.pow(1 - t, 1.6);
+      bulb2.light.intensity = quietStartLightIntensity * remain;
+      bulb2.glassMat.emissiveIntensity = quietStartEmissiveIntensity * remain;
+      bulb2.filamentMat.color.setRGB(
+        0.08 + 0.6 * remain,
+        0.05 + 0.42 * remain,
+        0.03 + 0.2 * remain,
+      );
+      if (volumetricEnabled) {
+        bulb2.haloMat.opacity = quietStartHaloOpacity * remain;
+      }
+      if (t >= 1) {
+        quietFadeActive = false;
+        bulb2.light.intensity = 0;
+        bulb2.glassMat.emissiveIntensity = 0;
+        bulb2.haloMat.opacity = 0;
+        bulb2.halo.visible = false;
+      }
+    }
+
     return { bulb2FlickerLevel: 0 };
   };
 
@@ -1035,6 +1088,7 @@ export function createStudyPuzzles(
     studyDisposed = true;
     collapseActive = false;
     explosionActive = false;
+    quietFadeActive = false;
     collapseImpactCb = undefined;
     tumblingBooks.length = 0;
     decoyBooks.length = 0;

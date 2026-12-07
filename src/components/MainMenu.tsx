@@ -18,6 +18,7 @@ import {
 import { COPY } from '../game/localization';
 import type {
   GraphicsApplyProgress,
+  PreGameOptions,
   ResolvedGraphicsQuality,
 } from '../game/types';
 
@@ -26,7 +27,7 @@ export const DEFAULT_SETTINGS: SettingsState = DEFAULT_SETTINGS_STATE;
 
 export interface MainMenuProps {
   /** Triggered immediately on clicking Start Game / New Game to start the 3D Camera Dive */
-  onStartDive: (settings: SettingsState) => void;
+  onStartDive: (settings: SettingsState, preGameOptions: PreGameOptions) => void;
   /** Triggered on clicking Continue to restore the saved checkpoint */
   onContinueGame?: (settings: SettingsState, save: CheckpointSaveData) => void;
   /** Live settings sync for graphics, language, subtitles, brightness & audio volumes */
@@ -68,7 +69,9 @@ export const MainMenu: React.FC<MainMenuProps> = ({
   const [savedCheckpoint, setSavedCheckpoint] = useState<CheckpointSaveData | null>(() =>
     saveManager.getValidSave(),
   );
-  const [confirmNewGameOpen, setConfirmNewGameOpen] = useState<boolean>(false);
+  const [preGameSetupOpen, setPreGameSetupOpen] = useState<boolean>(false);
+  const [hintsEnabled, setHintsEnabled] = useState<boolean>(true);
+  const [heartConditionMode, setHeartConditionMode] = useState<boolean>(false);
   const [hoveredItem, setHoveredItem] = useState<string>(() =>
     saveManager.hasValidSave() ? 'continue' : 'start',
   );
@@ -126,8 +129,8 @@ export const MainMenu: React.FC<MainMenuProps> = ({
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (isExiting) return;
-      if (e.key === 'Escape' && confirmNewGameOpen) {
-        setConfirmNewGameOpen(false);
+      if (e.key === 'Escape' && preGameSetupOpen) {
+        setPreGameSetupOpen(false);
         return;
       }
       if (e.key === 'Escape' && developerNotesOpen) {
@@ -141,7 +144,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeView, confirmNewGameOpen, developerNotesOpen, isExiting, onMenuViewChange]);
+  }, [activeView, preGameSetupOpen, developerNotesOpen, isExiting, onMenuViewChange]);
 
   const handleContinue = () => {
     if (isExiting || !savedCheckpoint) return;
@@ -149,29 +152,30 @@ export const MainMenu: React.FC<MainMenuProps> = ({
     if (onContinueGame) {
       onContinueGame(settingsRef.current, savedCheckpoint);
     } else {
-      onStartDive(settingsRef.current);
+      onStartDive(settingsRef.current, {
+        hintsEnabled: savedCheckpoint.hintsEnabled,
+        heartConditionMode: savedCheckpoint.heartConditionMode,
+      });
     }
   };
 
   const handleStart = () => {
     if (isExiting) return;
-    if (savedCheckpoint) {
-      setConfirmNewGameOpen(true);
-      return;
-    }
-    saveManager.clearCheckpoint();
-    setSavedCheckpoint(null);
-    setActiveView('main');
-    onStartDive(settingsRef.current);
+    setHintsEnabled(true);
+    setHeartConditionMode(false);
+    setPreGameSetupOpen(true);
   };
 
   const handleConfirmNewGame = () => {
     if (isExiting) return;
     saveManager.clearCheckpoint();
     setSavedCheckpoint(null);
-    setConfirmNewGameOpen(false);
+    setPreGameSetupOpen(false);
     setActiveView('main');
-    onStartDive(settingsRef.current);
+    onStartDive(settingsRef.current, {
+      hintsEnabled,
+      heartConditionMode,
+    });
   };
 
   const isFa = settings.language === 'fa';
@@ -393,7 +397,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                   key={item.id}
                   type="button"
                   disabled={
-                    isExiting || isSubView || developerNotesOpen || confirmNewGameOpen
+                    isExiting || isSubView || developerNotesOpen || preGameSetupOpen
                   }
                   onClick={item.onClick}
                   onMouseEnter={() => {
@@ -463,39 +467,143 @@ export const MainMenu: React.FC<MainMenuProps> = ({
         </div>
       </main>
 
-      {/* Compact New Game Erase Checkpoint Confirmation Prompt */}
-      {confirmNewGameOpen && !isExiting && (
+      {/* Pre-Game Mode & Accessibility Setup Modal */}
+      {preGameSetupOpen && !isExiting && (
         <div
-          onClick={() => setConfirmNewGameOpen(false)}
-          className="fixed inset-0 z-40 flex h-[100dvh] items-center justify-center bg-black/75 px-4 backdrop-blur-[2px]"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="pregame-setup-title"
+          onClick={() => setPreGameSetupOpen(false)}
+          className="fixed inset-0 z-40 flex h-[100dvh] items-center justify-center bg-black/82 px-4 py-4"
         >
           <div
             onClick={(e) => e.stopPropagation()}
             dir={isFa ? 'rtl' : 'ltr'}
-            className="w-full max-w-[380px] border border-amber-500/30 bg-[#090b10]/95 p-6 shadow-[0_24px_60px_rgba(0,0,0,0.92)] [@media(max-height:520px)]:p-4"
+            className="max-h-[92dvh] w-full max-w-[490px] overflow-y-auto border border-[#8fa9c2]/28 bg-[#090b10]/98 p-6 shadow-[0_24px_60px_rgba(0,0,0,0.95)] sm:p-7 [@media(max-height:520px)]:p-4"
           >
-            <p className="text-sm leading-7 text-[#ede7dc] [@media(max-height:520px)]:text-[13px] [@media(max-height:520px)]:leading-6">
-              {isFa
-                ? 'پیشرفت ذخیره قبلی پاک می‌شود. ادامه می‌دهید؟'
-                : 'Your previous saved progress will be erased. Continue?'}
-            </p>
-            {savedLabelText && (
-              <p className="mt-1.5 text-xs text-[#8f877b]">{savedLabelText}</p>
+            <div className="border-b border-white/10 pb-3.5 [@media(max-height:520px)]:pb-2">
+              <h2
+                id="pregame-setup-title"
+                className="text-lg font-bold tracking-tight text-[#f0eae0] sm:text-xl [@media(max-height:520px)]:text-base"
+              >
+                {menuCopy.preGameSetup.title}
+              </h2>
+              <p className="mt-1 text-xs leading-relaxed text-[#9e9589]">
+                {menuCopy.preGameSetup.subtitle}
+              </p>
+            </div>
+
+            <div className="mt-4 [@media(max-height:520px)]:mt-3">
+              <div className="mb-2 text-xs font-medium text-[#cfc7ba]">
+                {menuCopy.preGameSetup.modeLabel}
+              </div>
+              <div
+                role="radiogroup"
+                aria-label={menuCopy.preGameSetup.modeLabel}
+                className="grid grid-cols-1 gap-2.5 sm:grid-cols-2"
+              >
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={hintsEnabled}
+                  onClick={() => setHintsEnabled(true)}
+                  className={`flex min-h-[44px] cursor-pointer flex-col justify-between border p-3.5 text-start transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-400/70 ${
+                    hintsEnabled
+                      ? 'border-amber-500/65 bg-amber-500/12 text-[#f6ede0]'
+                      : 'border-white/12 bg-white/[0.02] text-[#bdb5a8] hover:border-white/25 hover:bg-white/[0.05]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-semibold">
+                      {menuCopy.preGameSetup.withHintsTitle}
+                    </span>
+                    <span
+                      aria-hidden="true"
+                      className={`h-3.5 w-3.5 shrink-0 border ${
+                        hintsEnabled
+                          ? 'border-amber-400 bg-amber-400 shadow-[inset_0_0_0_2px_#090b10]'
+                          : 'border-white/30 bg-transparent'
+                      }`}
+                    />
+                  </div>
+                  <p className="mt-2 text-xs leading-5 text-[#9e9589]">
+                    {menuCopy.preGameSetup.withHintsDesc}
+                  </p>
+                </button>
+
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={!hintsEnabled}
+                  onClick={() => setHintsEnabled(false)}
+                  className={`flex min-h-[44px] cursor-pointer flex-col justify-between border p-3.5 text-start transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-400/70 ${
+                    !hintsEnabled
+                      ? 'border-amber-500/65 bg-amber-500/12 text-[#f6ede0]'
+                      : 'border-white/12 bg-white/[0.02] text-[#bdb5a8] hover:border-white/25 hover:bg-white/[0.05]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-semibold">
+                      {menuCopy.preGameSetup.withoutHintsTitle}
+                    </span>
+                    <span
+                      aria-hidden="true"
+                      className={`h-3.5 w-3.5 shrink-0 border ${
+                        !hintsEnabled
+                          ? 'border-amber-400 bg-amber-400 shadow-[inset_0_0_0_2px_#090b10]'
+                          : 'border-white/30 bg-transparent'
+                      }`}
+                    />
+                  </div>
+                  <p className="mt-2 text-xs leading-5 text-[#9e9589]">
+                    {menuCopy.preGameSetup.withoutHintsDesc}
+                  </p>
+                </button>
+              </div>
+            </div>
+
+            <div className="mt-4 border-t border-white/10 pt-4 [@media(max-height:520px)]:mt-3 [@media(max-height:520px)]:pt-3">
+              <label className="flex min-h-[44px] cursor-pointer items-start gap-3 border border-white/12 bg-white/[0.02] p-3.5 transition-colors hover:border-white/25 hover:bg-white/[0.04]">
+                <input
+                  type="checkbox"
+                  checked={heartConditionMode}
+                  onChange={(e) => setHeartConditionMode(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer accent-amber-500"
+                />
+                <span className="flex flex-col">
+                  <span className="text-xs font-semibold leading-5 text-[#ede7dc] sm:text-[13px]">
+                    {menuCopy.preGameSetup.heartConditionLabel}
+                  </span>
+                  <span className="mt-1 text-[11px] leading-5 text-[#968e82]">
+                    {menuCopy.preGameSetup.heartConditionDesc}
+                  </span>
+                </span>
+              </label>
+            </div>
+
+            {savedCheckpoint && (
+              <div className="mt-3.5 border border-amber-500/35 bg-amber-500/8 px-3.5 py-2.5 text-xs leading-5 text-[#e6c894]">
+                <p>{menuCopy.preGameSetup.overwriteWarning}</p>
+                {savedLabelText && (
+                  <p className="mt-0.5 text-[11px] text-[#b49d74]">{savedLabelText}</p>
+                )}
+              </div>
             )}
-            <div className="mt-5 flex items-center justify-end gap-2.5 [@media(max-height:520px)]:mt-3.5">
+
+            <div className="mt-5 flex items-center justify-end gap-3 [@media(max-height:520px)]:mt-3.5">
               <button
                 type="button"
-                onClick={() => setConfirmNewGameOpen(false)}
-                className="cursor-pointer border border-white/15 bg-white/[0.03] px-3.5 py-1.5 text-xs font-medium text-[#bdb5a8] transition hover:border-white/30 hover:bg-white/[0.07] hover:text-[#f2ece2]"
+                onClick={() => setPreGameSetupOpen(false)}
+                className="min-h-[40px] cursor-pointer whitespace-nowrap border border-white/15 bg-white/[0.03] px-4 py-2 text-xs font-medium text-[#bdb5a8] transition hover:border-white/30 hover:bg-white/[0.07] hover:text-[#f2ece2]"
               >
-                {isFa ? 'انصراف' : 'Cancel'}
+                {menuCopy.preGameSetup.cancel}
               </button>
               <button
                 type="button"
                 onClick={handleConfirmNewGame}
-                className="cursor-pointer border border-amber-500/45 bg-amber-500/15 px-3.5 py-1.5 text-xs font-semibold text-[#f5ead6] transition hover:border-amber-400/75 hover:bg-amber-500/25"
+                className="min-h-[40px] cursor-pointer whitespace-nowrap border border-amber-500/60 bg-amber-500/20 px-5 py-2 text-xs font-semibold text-[#f7ebd4] transition hover:border-amber-400/85 hover:bg-amber-500/30"
               >
-                {isFa ? 'بله، شروع جدید' : 'Yes, Start New Game'}
+                {menuCopy.preGameSetup.confirm}
               </button>
             </div>
           </div>
@@ -546,7 +654,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
               </button>
             </div>
 
-            <div className="min-h-0 flex-1 overflow-y-auto">
+            <div className="noir-scrollbar min-h-0 flex-1 overflow-y-auto">
               {activeView === 'controls' && (
                 <KeybindRemapperList
                   language={settings.language}

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { PredictiveStager, StagingPriority } from './core/predictiveStager';
+import type { CaseObjectiveKey } from './types';
 
 export type ZoneId =
   | 'living_room'
@@ -444,3 +445,45 @@ export class ZoneManager {
     });
   }
 }
+
+export interface CaseObjectiveContext {
+  inStudy: boolean;
+  inKitchen: boolean;
+  inHallway: boolean;
+  inBedroom: boolean;
+  doorUnlocked: boolean;
+  doorWideOpen: boolean;
+  jigsawSolved: boolean;
+  kitchenUnlocked: boolean;
+  stairwellUnlocked: boolean;
+  inStairwellOrUpper: boolean;
+}
+
+export function resolveCaseObjectiveStage(ctx: CaseObjectiveContext): CaseObjectiveKey {
+  if (ctx.inBedroom) {
+    return 'attic';
+  }
+  if (ctx.inStairwellOrUpper || ctx.stairwellUnlocked) {
+    return 'stairwell';
+  }
+  if (ctx.inKitchen) {
+    return 'kitchen';
+  }
+  if (ctx.inStudy) {
+    return 'study';
+  }
+  if (ctx.inHallway) {
+    if (ctx.kitchenUnlocked && !ctx.stairwellUnlocked) {
+      return 'kitchen';
+    }
+    if (ctx.doorWideOpen && !ctx.jigsawSolved) {
+      return 'study';
+    }
+    return 'hallway';
+  }
+  if (!ctx.doorUnlocked || !ctx.doorWideOpen) {
+    return 'living_room';
+  }
+  return 'hallway';
+}
+

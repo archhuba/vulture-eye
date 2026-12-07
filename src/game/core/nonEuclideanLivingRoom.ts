@@ -82,7 +82,12 @@ export class NonEuclideanLivingRoomController {
   private tvScareTimer = 0;
   private confusionTimer = -1;
   private staticFadeOutTimer = -1;
+  private heartConditionMode = false;
   private shiftedColliders: AABB2D[] = [];
+
+  public setHeartConditionMode(enabled: boolean): void {
+    this.heartConditionMode = enabled;
+  }
 
   // Detached Kitchen Door Group (kept visible while Hallway zone is culled during portal_open)
   private kitchenDoorGroup: THREE.Object3D | null = null;
@@ -235,7 +240,11 @@ export class NonEuclideanLivingRoomController {
     ) {
       this.kitchenDoorSlammedOnSurge = true;
       this.ctx.room.toggleKitchenDoor();
-      this.ctx.audio.playDoorSlamLock(4.4, 1.55, -12.58);
+      if (this.heartConditionMode) {
+        this.ctx.audio.playDoorAjarCreak();
+      } else {
+        this.ctx.audio.playDoorSlamLock(4.4, 1.55, -12.58);
+      }
     }
   }
 
@@ -474,7 +483,11 @@ export class NonEuclideanLivingRoomController {
         this.tvScareTimer += dt;
         // Let the player process the quiet shadow silhouette in static for ~1.3s before the face lunge
         if ((this.tvScareTimer >= 1.3 && dotTv >= 0.45) || this.tvScareTimer >= 1.85) {
-          this.triggerTvOldManJumpscare();
+          if (this.heartConditionMode) {
+            this.finishTvSequenceCalmly();
+          } else {
+            this.triggerTvOldManJumpscare();
+          }
         }
         return;
       }
@@ -500,6 +513,24 @@ export class NonEuclideanLivingRoomController {
     }
   }
 
+  private finishTvSequenceCalmly(): void {
+    const { room } = this.ctx;
+    this.tvScarePhase = 'done';
+    this.ctx.onTvJumpscareEnd?.();
+    room.showTvShadowSilhouette(false);
+    room.triggerTvCrtShutoff();
+    const tv = room.tvPosition;
+    const offset = room.livingRoomGroup.position;
+    this.ctx.audio.playCrtClick(tv.x + offset.x, tv.y + offset.y, tv.z + offset.z);
+    if (!this.behindDoorLocked) {
+      this.silentlyLockBehindDoor();
+    }
+    if (!this.cctvDoorUnlockFired) {
+      this.cctvDoorUnlockFired = true;
+      this.unlockHallwayDoorKeepingCctv();
+    }
+  }
+
   private enterTvSilhouetteStare(): void {
     if (
       this.tvScarePhase === 'silhouette_stare' ||
@@ -516,6 +547,10 @@ export class NonEuclideanLivingRoomController {
 
   private triggerTvOldManJumpscare(): void {
     if (this.tvScarePhase === 'scare_active' || this.tvScarePhase === 'done') return;
+    if (this.heartConditionMode) {
+      this.finishTvSequenceCalmly();
+      return;
+    }
     this.tvScarePhase = 'scare_active';
     this.tvScareTimer = 0;
     this.ctx.onTvJumpscareStart?.();

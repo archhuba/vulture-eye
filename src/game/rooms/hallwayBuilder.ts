@@ -1,4 +1,9 @@
 import * as THREE from 'three';
+import {
+  getCachedAssetBlobUrl,
+  getPreloadedHallwayPaintingImage,
+  preloadHallwayPaintingImages,
+} from '../core/assetPreloader';
 import { GRAPHICS_TIER_PROFILES } from '../core/graphicsQuality';
 import type { ProceduralTexturePack } from '../textures';
 import type { HoveredPropInfo, Language, ResolvedGraphicsQuality } from '../types';
@@ -9,6 +14,113 @@ import {
   type SharedRoomMaterials,
 } from './livingRoomBuilder';
 import { createHorrorDoor, type HorrorDoorController } from './door';
+
+function buildHallwayPaintingTexture(
+  url: string,
+  anisotropy: number,
+  isDisposedFn: () => boolean,
+): THREE.Texture {
+  const preloaded = getPreloadedHallwayPaintingImage(url);
+  if (preloaded) {
+    const tex = new THREE.Texture(preloaded);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = Math.max(1, anisotropy);
+    tex.wrapS = THREE.ClampToEdgeWrapping;
+    tex.wrapT = THREE.ClampToEdgeWrapping;
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.magFilter = THREE.LinearFilter;
+    tex.generateMipmaps = true;
+    tex.needsUpdate = true;
+    return tex;
+  }
+
+  const fallbackCanvas = document.createElement('canvas');
+  fallbackCanvas.width = 16;
+  fallbackCanvas.height = 16;
+  const ctx = fallbackCanvas.getContext('2d');
+  if (ctx) {
+    ctx.fillStyle = '#181410';
+    ctx.fillRect(0, 0, 16, 16);
+  }
+
+  const tex = new THREE.Texture<TexImageSource>(fallbackCanvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = Math.max(1, anisotropy);
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.generateMipmaps = true;
+
+  void preloadHallwayPaintingImages();
+  const img = new Image();
+  img.crossOrigin = 'anonymous';
+  img.decoding = 'async';
+  img.onload = () => {
+    if (isDisposedFn()) return;
+    tex.image = img;
+    tex.needsUpdate = true;
+  };
+  img.src = getCachedAssetBlobUrl(url) ?? url;
+  return tex;
+}
+
+function createDecorativeFramedPainting(options: {
+  url: string;
+  artWidth: number;
+  artHeight: number;
+  anisotropy: number;
+  frameMaterial: THREE.Material;
+  isDisposedFn: () => boolean;
+  trackGeom: <T extends THREE.BufferGeometry>(g: T) => T;
+  trackMat: <T extends THREE.Material>(m: T) => T;
+  trackTex: <T extends THREE.Texture>(t: T) => T;
+}): THREE.Group {
+  const {
+    url,
+    artWidth,
+    artHeight,
+    anisotropy,
+    frameMaterial,
+    isDisposedFn,
+    trackGeom,
+    trackMat,
+    trackTex,
+  } = options;
+
+  const group = new THREE.Group();
+  const frameBorder = 0.14;
+  const frameDepth = 0.04;
+
+  const frameMesh = new THREE.Mesh(
+    trackGeom(new THREE.BoxGeometry(artWidth + frameBorder, artHeight + frameBorder, frameDepth)),
+    frameMaterial,
+  );
+  frameMesh.castShadow = false;
+  frameMesh.receiveShadow = true;
+  group.add(frameMesh);
+
+  const texture = trackTex(buildHallwayPaintingTexture(url, anisotropy, isDisposedFn));
+  const artMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: texture,
+      roughness: 0.78,
+      metalness: 0.02,
+      envMapIntensity: 0.65,
+    }),
+  );
+
+  const artMesh = new THREE.Mesh(
+    trackGeom(new THREE.PlaneGeometry(artWidth, artHeight)),
+    artMat,
+  );
+  artMesh.position.z = frameDepth * 0.5 + 0.004;
+  artMesh.castShadow = false;
+  artMesh.receiveShadow = true;
+  group.add(artMesh);
+
+  return group;
+}
 
 export interface HallwayResult {
   hallwayGroup: THREE.Group;
@@ -349,6 +461,59 @@ export function buildHallway(
   hallFrame.add(hallArt);
   hallwayGroup.add(hallFrame);
 
+  // Two non-interactive decorative framed oil paintings in the Regular Hallway
+  const regularAnisotropy = Math.max(1, textures.puzzleCanvasTextures[0]?.anisotropy ?? 4);
+  let regularHallwayDisposed = false;
+  const ownedRegularDecorGeoms: THREE.BufferGeometry[] = [];
+  const ownedRegularDecorMats: THREE.Material[] = [];
+  const ownedRegularDecorTexs: THREE.Texture[] = [];
+
+  const regularPaintingConfigs = [
+    {
+      url: '/images/painting_family_portrait.webp',
+      x: 1.176,
+      y: UPPER_Y + 1.82,
+      z: -7.8,
+      ry: -Math.PI / 2,
+      artWidth: 0.72,
+      artHeight: 0.96,
+    },
+    {
+      url: '/images/painting_decrepit_mansion.webp',
+      x: 6.36,
+      y: UPPER_Y + 1.82,
+      z: -12.576,
+      ry: 0,
+      artWidth: 0.72,
+      artHeight: 0.96,
+    },
+  ];
+  regularPaintingConfigs.forEach((cfg) => {
+    const painting = createDecorativeFramedPainting({
+      url: cfg.url,
+      artWidth: cfg.artWidth,
+      artHeight: cfg.artHeight,
+      anisotropy: regularAnisotropy,
+      frameMaterial: trimWoodMat,
+      isDisposedFn: () => regularHallwayDisposed,
+      trackGeom: (g) => {
+        ownedRegularDecorGeoms.push(g);
+        return g;
+      },
+      trackMat: (m) => {
+        ownedRegularDecorMats.push(m);
+        return m;
+      },
+      trackTex: (t) => {
+        ownedRegularDecorTexs.push(t);
+        return t;
+      },
+    });
+    painting.position.set(cfg.x, cfg.y, cfg.z);
+    painting.rotation.y = cfg.ry;
+    hallwayGroup.add(painting);
+  });
+
   // Two dim shadowless hallway sconce lights (preserving mobile 60 FPS shadow budget!)
   const hallLightCorner = new THREE.PointLight(0xd99b52, 0.26, 6.2, 2.0);
   hallLightCorner.position.set(0.25, UPPER_Y + 2.4, -11.35);
@@ -478,10 +643,23 @@ export function buildHallway(
   };
 
   const disposeHallwayDoors = () => {
+    regularHallwayDisposed = true;
     frontHorrorDoor.dispose();
     studyHorrorDoor.dispose();
     kitchenHorrorDoor.dispose();
     stairHorrorDoor.dispose();
+    for (let i = 0; i < ownedRegularDecorGeoms.length; i++) {
+      ownedRegularDecorGeoms[i].dispose();
+    }
+    for (let i = 0; i < ownedRegularDecorTexs.length; i++) {
+      ownedRegularDecorTexs[i].dispose();
+    }
+    for (let i = 0; i < ownedRegularDecorMats.length; i++) {
+      ownedRegularDecorMats[i].dispose();
+    }
+    ownedRegularDecorGeoms.length = 0;
+    ownedRegularDecorTexs.length = 0;
+    ownedRegularDecorMats.length = 0;
   };
 
   const setHallwayGraphicsQuality = (quality: ResolvedGraphicsQuality) => {
@@ -653,7 +831,7 @@ function createHallwayRunnerTexture(repeatX: number): THREE.CanvasTexture {
  * and stretches 20 meters straight East to the chained Front Entrance Door (X = 18.95).
  * Owns all of its geometries, materials, and procedural textures for zero-dependency disposal.
  */
-export function buildPostBedroomStraightHallway(): PostBedroomHallwayResult {
+export function buildPostBedroomStraightHallway(maxAnisotropy = 4): PostBedroomHallwayResult {
   const FLOOR_Y = 3.85;
   const HALL_H = 3.55;
   const CEIL_Y = FLOOR_Y + HALL_H;
@@ -821,26 +999,65 @@ export function buildPostBedroomStraightHallway(): PostBedroomHallwayResult {
     midPropItems.push({ obj: beam, x: bx });
   }
 
-  const frameOuterGeo = trackGeom(new THREE.BoxGeometry(0.68, 0.88, 0.04));
-  const frameInnerGeo = trackGeom(new THREE.PlaneGeometry(0.54, 0.74));
-  const frameArtMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0x161210, roughness: 0.86 }),
-  );
-  [
-    { x: 3.1, z: NORTH_Z + 0.028, ry: 0, rz: 0.04 },
-    { x: 8.3, z: SOUTH_Z - 0.028, ry: Math.PI, rz: -0.05 },
-    { x: 13.7, z: NORTH_Z + 0.028, ry: 0, rz: -0.035 },
-  ].forEach((f) => {
-    const fg = new THREE.Group();
-    fg.position.set(f.x, FLOOR_Y + 1.82, f.z);
-    fg.rotation.y = f.ry;
-    fg.rotation.z = f.rz;
-    fg.add(new THREE.Mesh(frameOuterGeo, trimWoodMat));
-    const art = new THREE.Mesh(frameInnerGeo, frameArtMat);
-    art.position.z = 0.023;
-    fg.add(art);
-    midCorridorPropsGroup.add(fg);
-    midPropItems.push({ obj: fg, x: f.x });
+  // Five non-interactive framed oil paintings spaced along the Long Hallway (4 portrait + 1 wide focal centerpiece)
+  const postHallwayPaintings = [
+    {
+      url: '/images/painting_oldman_reflection.webp',
+      x: 3.2,
+      z: NORTH_Z + 0.024,
+      ry: 0,
+      artWidth: 0.72,
+      artHeight: 0.96,
+    },
+    {
+      url: '/images/painting_still_life_lanterns.webp',
+      x: 5.6,
+      z: SOUTH_Z - 0.024,
+      ry: Math.PI,
+      artWidth: 0.72,
+      artHeight: 0.96,
+    },
+    {
+      url: '/images/painting_twisted_roots.webp',
+      x: 9.4,
+      z: NORTH_Z + 0.024,
+      ry: 0,
+      artWidth: 1.28,
+      artHeight: 0.96,
+    },
+    {
+      url: '/images/painting_veranda_shadow.webp',
+      x: 13.4,
+      z: SOUTH_Z - 0.024,
+      ry: Math.PI,
+      artWidth: 0.72,
+      artHeight: 0.96,
+    },
+    {
+      url: '/images/painting_journey_forest.webp',
+      x: 16.2,
+      z: NORTH_Z + 0.024,
+      ry: 0,
+      artWidth: 0.72,
+      artHeight: 0.96,
+    },
+  ];
+  postHallwayPaintings.forEach((p) => {
+    const paintingGroup = createDecorativeFramedPainting({
+      url: p.url,
+      artWidth: p.artWidth,
+      artHeight: p.artHeight,
+      anisotropy: maxAnisotropy,
+      frameMaterial: trimWoodMat,
+      isDisposedFn: () => isDisposed,
+      trackGeom,
+      trackMat,
+      trackTex,
+    });
+    paintingGroup.position.set(p.x, FLOOR_Y + 1.8, p.z);
+    paintingGroup.rotation.y = p.ry;
+    midCorridorPropsGroup.add(paintingGroup);
+    midPropItems.push({ obj: paintingGroup, x: p.x });
   });
 
   // --- Hinged Bedroom Exit Door at X = -1.01, Z = -20.35 (swings into hallway along North wall) ---

@@ -446,7 +446,7 @@ export const SOUND_REGISTRY: Record<string, SoundDefinition> = {
   ending_theme: {
     url: '/audio/ending_theme.mp3',
     profile: 'inner_monologue',
-    loop: true,
+    loop: false,
     volumeScale: 0.62,
   },
   after_old_man_death: {
@@ -464,7 +464,7 @@ export const SOUND_REGISTRY: Record<string, SoundDefinition> = {
   ending2_theme: {
     url: '/audio/ending2_theme.mp3',
     profile: 'inner_monologue',
-    loop: true,
+    loop: false,
     volumeScale: 0.68,
   },
   mental_attack: {
@@ -472,6 +472,12 @@ export const SOUND_REGISTRY: Record<string, SoundDefinition> = {
     profile: 'inner_monologue',
     loop: false,
     volumeScale: 0.85 / ACOUSTIC_PROFILES.inner_monologue.baseVolume,
+  },
+  mom_mirror_look: {
+    url: '/audio/voice/mom/mom_mirror_look.mp3',
+    profile: 'npc_voice',
+    loop: false,
+    volumeScale: 1.0,
   },
 };
 
@@ -718,6 +724,7 @@ export class SpatialSoundManager {
   private activeMusicKey: string | null = null;
   private activeEndingVariant: 'awakening' | 'denial' | null = null;
   private activeMusicBaseGain = 0.52;
+  private endingOutFadeTriggered = false;
   private musicRequestToken = 0;
   private gamePaused = false;
   private sdhCueCallback: ((faCue: string, enCue: string, durationMs?: number) => void) | null = null;
@@ -826,7 +833,7 @@ export class SpatialSoundManager {
 
   private syncActiveMusicElementVolume(): void {
     if (!this.activeMusicElement) return;
-    if (this.musicFadeTimerId !== null) return;
+    if (this.musicFadeTimerId !== null || this.endingOutFadeTriggered) return;
     try {
       this.activeMusicElement.muted = this.muted;
       this.activeMusicElement.volume = this.computeHtmlMusicVolume(this.activeMusicBaseGain);
@@ -1780,7 +1787,8 @@ export class SpatialSoundManager {
     const targetVolume = clamp(options?.targetVolume ?? 0.52, 0, 1);
     const fadeDurationSec = Math.max(0.1, options?.fadeDurationSec ?? 3.0);
     const fadeOutPrevSec = Math.max(0, options?.fadeOutPrevSec ?? 0);
-    const loop = options?.loop ?? def?.loop ?? true;
+    const isEndingTheme = effectiveKey === 'ending_theme' || effectiveKey === 'ending2_theme';
+    const loop = isEndingTheme ? false : (options?.loop ?? def?.loop ?? true);
 
     if (!primaryUrl && !fallbackUrl) return;
 
@@ -1798,6 +1806,7 @@ export class SpatialSoundManager {
     const token = ++this.musicRequestToken;
     this.activeMusicKey = effectiveKey;
     this.activeMusicBaseGain = targetVolume;
+    this.endingOutFadeTriggered = false;
 
     const chosenUrl =
       (primaryUrl && !isAssetKnownMissing(primaryUrl) ? primaryUrl : null) ??
@@ -1813,6 +1822,27 @@ export class SpatialSoundManager {
     el.loop = loop;
     el.muted = this.muted;
     el.volume = 0;
+
+    if (isEndingTheme) {
+      el.addEventListener('timeupdate', () => {
+        if (this.activeMusicElement !== el || this.endingOutFadeTriggered) return;
+        if (!Number.isFinite(el.duration) || el.duration <= Math.max(6, fadeDurationSec + 2.5)) {
+          return;
+        }
+        const remaining = el.duration - el.currentTime;
+        if (remaining > 0.08 && remaining <= 2.2) {
+          this.endingOutFadeTriggered = true;
+          this.rampMusicElementVolume(el, 0, Math.max(0.5, remaining - 0.05));
+        }
+      });
+      el.addEventListener('ended', () => {
+        if (this.activeMusicElement !== el) return;
+        this.clearMusicFadeTimer();
+        this.activeMusicElement = null;
+        this.activeMusicKey = null;
+        this.endingOutFadeTriggered = false;
+      });
+    }
 
     if (fallbackUrl && chosenUrl !== fallbackUrl) {
       el.onerror = () => {
@@ -1867,6 +1897,7 @@ export class SpatialSoundManager {
   public stopMusic(fadeOutSec = 0): void {
     this.musicRequestToken += 1;
     this.activeMusicKey = null;
+    this.endingOutFadeTriggered = false;
     this.clearMusicFadeTimer();
 
     const currentEl = this.activeMusicElement;

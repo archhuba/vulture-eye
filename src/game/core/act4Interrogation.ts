@@ -6,7 +6,7 @@ import { onMirrorEndingImageReady } from './assetPreloader';
 import { createOldManCharacter, type OldManController } from './oldManCharacter';
 import type { PredictiveStager } from './predictiveStager';
 import { soundManager, type PlaySpatialOptions } from './soundManager';
-import { getVoiceCueDurationSec, playVoiceCue } from './voiceDialogueManager';
+import { getVoiceCueDurationSec, playVoiceCue, runLockedSequence } from './voiceDialogueManager';
 
 export type Act4NpcRole = 'mother' | 'officer';
 export type Act4CharacterState = 'idle' | 'walk' | 'sitting_down' | 'seated';
@@ -88,13 +88,11 @@ interface ActorNavState {
 }
 
 const DEFAULT_CHAIR_SEAT_HEIGHT = 0.47;
-const WELCOME_SPEECH_DURATION_SEC = 8.6;
+const WELCOME_SPEECH_DURATION_SEC = 16.0;
 const VISITORS_SETTLE_DELAY_SEC = 0.95;
 
-const WELCOME_LINE_FA =
-  'بفرمایید داخل... صدای فریاد؟ آه، بله، آن فریاد خود من در خواب بود. کابوس دیده بودم. و پیرمرد؟ او امروز صبح به ییلاق رفته است. بیایید، بیایید داخل و همه‌جای خانه را بگردید!';
-const WELCOME_LINE_EN =
-  'Please come inside... A scream? Oh, yes, that was me crying out in my sleep. I had a nightmare. And the old man? He left for the countryside this morning. Come, come inside and search anywhere in the house!';
+const _officerVoiceWorldPos = new THREE.Vector3();
+const _motherVoiceWorldPos = new THREE.Vector3();
 
 const OFFICER_LINE_FA =
   'خانم، این‌جا هیچ پیرمردی زندگی نمی‌کنه... تمام وسایل این اتاق سال‌هاست خاک خورده. آینه هم شکسته و دستش زخمی شده.';
@@ -110,11 +108,6 @@ const PROTAGONIST_CLIMAX_FA =
   'چرا نمی‌روند؟ چرا پچ‌پچ می‌کنند و لبخند می‌زنند؟ آن‌ها صدا را می‌شنوند! حتماً می‌شنوند و دارند مرا مسخره می‌کنند! خدایا، این صدای لعنتی قطع نمی‌شود... بلندتر... بلندتر... دیگر طاقت ندارم!';
 const PROTAGONIST_CLIMAX_EN =
   "Why won't they leave? Why are they whispering and smiling? They hear the sound! They must hear it and they're mocking me! God, this damned beating won't stop... louder... louder... I can't take it anymore!";
-
-const MOTHER_LINE_2_FA =
-  'پسرم به آینه نگاه کن... کسی این‌جا نیست، تو فقط خودت این‌جایی.';
-const MOTHER_LINE_2_EN =
-  "Look in the mirror, my son... nobody is here, it's only you.";
 
 const AWAKENING_CRY_FA =
   'بس است! دیگر دروغ نمی‌گویم! هیچ پیرمردی نبود... همه‌اش در سر خودم بود! این‌جاست، زیر همین تخته‌ها!';
@@ -350,6 +343,7 @@ export class Act4InterrogationController {
   private stepSpeechEnded = false;
   private stepVoicePending = false;
   private endingVoicePending = false;
+  private doorwayGreetingToken = 0;
 
   // Broken mirror ending state & procedural reflection
   private bedroomGroupRef: THREE.Group | null = null;
@@ -665,12 +659,15 @@ export class Act4InterrogationController {
 
     this.stage = 'at_front_door';
     this.setActive(true);
+    this.motherController.group.updateMatrixWorld(true);
+    this.officerController.group.updateMatrixWorld(true);
   }
 
   /**
    * Step 1 of Act 4: Reveals Mother & Officer standing idle outside the uncollapsed
-   * front entrance door and plays the Protagonist's welcome speech.
-   * NPCs remain motionless in 'idle' and the hallway does NOT collapse until the speech finishes.
+   * front entrance door and plays the 5-step sequential front-door dialogue exchange:
+   * 1) Officer spatial question (scream) -> 2) Narrator reply -> 3) Officer spatial question (old man)
+   * -> 4) Narrator reply -> 5) Narrator invite inside, then transitions into the bedroom sequence.
    */
   public beginDoorwayGreeting(
     uncollapsedDoorWorldPos: THREE.Vector3,
@@ -678,18 +675,97 @@ export class Act4InterrogationController {
   ): void {
     this.activateOnFrontDoorOpened(uncollapsedDoorWorldPos, facingYaw);
     this.stage = 'awaiting_welcome_speech';
-    this.welcomeSpeechTotalDurationSec = Math.max(
-      4.5,
-      getVoiceCueDurationSec('narrator_act4_welcome') + 0.45,
-    );
+    this.doorwayGreetingToken += 1;
+    const greetingToken = this.doorwayGreetingToken;
+
+    const totalEstimatedSec =
+      getVoiceCueDurationSec('officer_scream_question') +
+      0.25 +
+      getVoiceCueDurationSec('narrator_scream_reply') +
+      0.3 +
+      getVoiceCueDurationSec('officer_oldman_question') +
+      0.25 +
+      getVoiceCueDurationSec('narrator_oldman_reply') +
+      0.3 +
+      getVoiceCueDurationSec('narrator_invite_in') +
+      0.45;
+
+    this.welcomeSpeechTotalDurationSec = Math.max(8.0, totalEstimatedSec);
     this.welcomeSpeechTimer = this.welcomeSpeechTotalDurationSec;
     this.visitorsSettled = false;
     this.visitorsSettleTimer = 0;
     this.dialogueStep = -1;
     this.stepVoicePending = true;
 
-    void playVoiceCue('narrator_act4_welcome', { postDelayMs: 450 }).then(() => {
-      if (!this.active || this.stage !== 'awaiting_welcome_speech') return;
+    const getOfficerHeadWorldPos = () => {
+      this.officerController.group.updateMatrixWorld(true);
+      this.officerController.group.getWorldPosition(_officerVoiceWorldPos);
+      return {
+        x: _officerVoiceWorldPos.x,
+        y: _officerVoiceWorldPos.y + 1.55,
+        z: _officerVoiceWorldPos.z,
+      };
+    };
+
+    void runLockedSequence([
+      {
+        cueId: 'officer_scream_question',
+        postDelayMs: 250,
+        worldPosition: getOfficerHeadWorldPos,
+        onStepStart: () => {
+          this.motherController.setTalking(false);
+          this.officerController.setTalking(true);
+        },
+        onStepEnd: () => {
+          this.officerController.setTalking(false);
+        },
+      },
+      {
+        cueId: 'narrator_scream_reply',
+        postDelayMs: 300,
+        onStepStart: () => {
+          this.motherController.setTalking(false);
+          this.officerController.setTalking(false);
+        },
+      },
+      {
+        cueId: 'officer_oldman_question',
+        postDelayMs: 250,
+        worldPosition: getOfficerHeadWorldPos,
+        onStepStart: () => {
+          this.motherController.setTalking(false);
+          this.officerController.setTalking(true);
+        },
+        onStepEnd: () => {
+          this.officerController.setTalking(false);
+        },
+      },
+      {
+        cueId: 'narrator_oldman_reply',
+        postDelayMs: 300,
+        onStepStart: () => {
+          this.motherController.setTalking(false);
+          this.officerController.setTalking(false);
+        },
+      },
+      {
+        cueId: 'narrator_invite_in',
+        postDelayMs: 450,
+        onStepStart: () => {
+          this.motherController.setTalking(false);
+          this.officerController.setTalking(false);
+        },
+      },
+    ]).then(() => {
+      if (
+        greetingToken !== this.doorwayGreetingToken ||
+        !this.active ||
+        this.stage !== 'awaiting_welcome_speech'
+      ) {
+        return;
+      }
+      this.officerController.setTalking(false);
+      this.motherController.setTalking(false);
       this.stepVoicePending = false;
       this.welcomeSpeechTimer = 0;
       this.hooks?.onWelcomeSpeechProgress?.(1, 0);
@@ -1149,12 +1225,12 @@ export class Act4InterrogationController {
         break;
       }
       case 4: {
-        // 5. Mother's final revelation line («به آینه نگاه کن» - forced subtitle even if subtitles are off in Settings)
-        // Hard-cut mental_attack, duck out background music, drop tremor/heartbeat, and gate mirror gaze until line completes
+        // 5. Mother's final revelation line («پسرم، به آینه نگاه کن...» - forced subtitle synced to exact MP3 duration)
+        // Hard-cut mental_attack, duck out background music, drop tremor/heartbeat, and proceed cleanly on audio completion
         this.hooks?.onVisitorWhisperRainDuck?.(false);
         this.motherController.setTalking(true);
-        const dur = Math.max(5.0, getVoiceCueDurationSec('mom_act4_look_mirror'));
-        this.dialogueStepTimer = dur + 0.45;
+        const dur = getVoiceCueDurationSec('mom_act4_look_mirror');
+        this.dialogueStepTimer = dur + 0.35;
         this.dialogueStepSpeechEnd = dur;
         this.stepVoicePending = true;
         this.hooks?.onCameraTremorChange?.(0);
@@ -1162,13 +1238,16 @@ export class Act4InterrogationController {
 
         void playVoiceCue('mom_act4_look_mirror', {
           forceSubtitle: true,
-          minDurationMs: 5000,
-          postDelayMs: 400,
-          worldPosition: () => ({
-            x: this.motherController.group.position.x,
-            y: this.motherController.group.position.y + 1.2,
-            z: this.motherController.group.position.z,
-          }),
+          postDelayMs: 350,
+          worldPosition: () => {
+            this.motherController.group.updateMatrixWorld(true);
+            this.motherController.group.getWorldPosition(_motherVoiceWorldPos);
+            return {
+              x: _motherVoiceWorldPos.x,
+              y: _motherVoiceWorldPos.y + 1.2,
+              z: _motherVoiceWorldPos.z,
+            };
+          },
         }).then(() => {
           if (!this.active || this.stage !== 'interrogation_dialogue' || this.dialogueStep !== 4) {
             return;
@@ -2252,7 +2331,7 @@ export class Act4InterrogationController {
       case 3:
         return Math.max(0, this.mentalAttackDurationSec - this.dialogueStepSpeechEnd);
       case 4:
-        return 6.6 - this.dialogueStepSpeechEnd;
+        return 0.35;
       default:
         return 0;
     }

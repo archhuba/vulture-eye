@@ -821,6 +821,13 @@ export function createMotherCharacter(
       openAmt = gate * Math.min(1, syl * 0.95);
       hdX += Math.sin(animT * 4.8) * 0.04;
       hdZ += Math.sin(animT * 3.1) * 0.03;
+      if (state === 'seated') {
+        spX += 0.025 + Math.sin(animT * 2.1) * 0.01;
+        lShX -= 0.09 + Math.sin(animT * 2.5) * 0.04;
+        lElX -= 0.12 + Math.cos(animT * 3.0) * 0.05;
+        rShX -= 0.08 + Math.cos(animT * 2.3) * 0.03;
+        rElX -= 0.10 + Math.sin(animT * 2.8) * 0.04;
+      }
     }
 
     mouthDisc.visible = openAmt > 0.03;

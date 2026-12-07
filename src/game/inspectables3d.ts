@@ -37,6 +37,10 @@ export interface InspectStage {
   syncPuzzleBoxState: (unlocked: boolean, lensCollected: boolean) => void;
   update: (dt: number) => void;
   rotateBy: (dx: number, dy: number) => void;
+  adjustZoom: (delta: number) => number;
+  setZoom: (zoom: number) => number;
+  getZoom: () => number;
+  resetZoom: () => void;
   isStudyNoteUpsideDown: () => boolean;
   dispose: () => void;
 }
@@ -162,9 +166,31 @@ export function createInspectionStage(
 
   let activeId: Inspect3DItemId | null = null;
   let noteRollZ = 0;
+  const MIN_INSPECT_ZOOM = 0.75;
+  const MAX_INSPECT_ZOOM = 2.25;
+  let targetZoom = 1;
+  let currentZoom = 1;
+
+  const resetZoom = () => {
+    targetZoom = 1;
+    currentZoom = 1;
+    itemContainer.scale.setScalar(1);
+  };
+
+  const setZoom = (zoom: number): number => {
+    targetZoom = THREE.MathUtils.clamp(zoom, MIN_INSPECT_ZOOM, MAX_INSPECT_ZOOM);
+    return targetZoom;
+  };
+
+  const adjustZoom = (delta: number): number => {
+    return setZoom(targetZoom + delta);
+  };
+
+  const getZoom = (): number => targetZoom;
 
   const setActiveItem = (itemId: Inspect3DItemId | null) => {
     activeId = itemId;
+    resetZoom();
     if (itemId) {
       prebuildItem(itemId);
     }
@@ -277,6 +303,10 @@ export function createInspectionStage(
   };
 
   const update = (dt: number) => {
+    const safeDt = Math.min(dt, 0.1);
+    const nextScale = THREE.MathUtils.damp(currentZoom, targetZoom, 12, safeDt);
+    currentZoom = Math.abs(nextScale - targetZoom) < 0.002 ? targetZoom : nextScale;
+    itemContainer.scale.setScalar(currentZoom);
     puzzleBoxCtrl?.update(dt);
     lensBoxCtrl?.update(dt);
     oilCanCtrl?.update(dt);
@@ -359,6 +389,10 @@ export function createInspectionStage(
     syncPuzzleBoxState,
     update,
     rotateBy,
+    adjustZoom,
+    setZoom,
+    getZoom,
+    resetZoom,
     isStudyNoteUpsideDown,
     dispose,
   };

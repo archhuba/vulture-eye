@@ -790,17 +790,21 @@ export function createOldManCharacter(options: OldManOptions = {}): OldManContro
       rightArm.shoulder.rotation.set(-0.06, 0, -0.07); rightArm.elbow.rotation.set(-0.32, 0, 0); rightArm.wrist.rotation.set(0, -0.18, 0.06);
       walkingCane.visible = false;
     } else {
-      pelvis.position.set(0, seatHeight + 0.015, -0.02);
+      const pelvisY = seatHeight + 0.075;
+      pelvis.position.set(0, pelvisY, -0.02);
       baseSpineX = 0.26;
       spine.rotation.set(baseSpineX, 0, 0);
       neck.rotation.set(0.10, 0, 0);
       baseHeadX = -0.18;
       head.rotation.set(baseHeadX, 0, 0);
 
-      leftLeg.hip.rotation.set(-1.42, 0.11, 0); leftLeg.knee.rotation.set(1.42, 0, 0); leftLeg.ankle.rotation.set(0, 0, 0);
-      rightLeg.hip.rotation.set(-1.42, -0.11, 0); rightLeg.knee.rotation.set(1.42, 0, 0); rightLeg.ankle.rotation.set(0, 0, 0);
-      leftArm.shoulder.rotation.set(-0.42, -0.12, 0.08); leftArm.elbow.rotation.set(-0.72, 0, 0); leftArm.wrist.rotation.set(-0.18, 0.12, -0.06);
-      rightArm.shoulder.rotation.set(-0.54, 0.08, -0.12); rightArm.elbow.rotation.set(-0.62, 0, 0); rightArm.wrist.rotation.set(0.10, -0.18, 0.06);
+      // Compute hip/knee flexion from seatHeight so thighs rest cleanly on the seat while shoe soles stay planted on y = 0
+      const cosHip = THREE.MathUtils.clamp((pelvisY - 0.448) / 0.37, -0.25, 0.92);
+      const hipFlex = Math.acos(cosHip);
+      leftLeg.hip.rotation.set(-hipFlex, 0.11, 0); leftLeg.knee.rotation.set(hipFlex, 0, 0); leftLeg.ankle.rotation.set(0, 0, 0);
+      rightLeg.hip.rotation.set(-hipFlex, -0.11, 0); rightLeg.knee.rotation.set(hipFlex, 0, 0); rightLeg.ankle.rotation.set(0, 0, 0);
+      leftArm.shoulder.rotation.set(-0.36, -0.12, 0.08); leftArm.elbow.rotation.set(-0.72, 0, 0); leftArm.wrist.rotation.set(-0.18, 0.12, -0.06);
+      rightArm.shoulder.rotation.set(-0.48, 0.08, -0.12); rightArm.elbow.rotation.set(-0.62, 0, 0); rightArm.wrist.rotation.set(0.10, -0.18, 0.06);
       walkingCane.visible = true;
     }
   }

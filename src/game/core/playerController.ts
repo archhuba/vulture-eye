@@ -202,4 +202,21 @@ export class PlayerController {
 
     return { walkRatio, bobOffset, moved };
   }
+
+  public updateFocusZoomFov(
+    camera: THREE.PerspectiveCamera,
+    isZooming: boolean,
+    dt: number,
+    baseFov = 60,
+    zoomFov = 32,
+  ): boolean {
+    const targetFov = isZooming ? zoomFov : baseFov;
+    const nextFov = THREE.MathUtils.damp(camera.fov, targetFov, 11, Math.min(dt, 0.1));
+    const resolvedFov = Math.abs(nextFov - targetFov) < 0.04 ? targetFov : nextFov;
+    if (Math.abs(camera.fov - resolvedFov) > 0.005) {
+      camera.fov = resolvedFov;
+      camera.updateProjectionMatrix();
+    }
+    return Math.abs(camera.fov - baseFov) > 0.5;
+  }
 }

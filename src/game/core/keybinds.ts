@@ -11,6 +11,8 @@ export type KeybindAction =
   | 'lantern'
   | 'crouch'
   | 'sprint'
+  | 'focusZoom'
+  | 'requestHint'
   | 'pause';
 
 export type KeybindsMap = Record<KeybindAction, string>;
@@ -28,6 +30,8 @@ export const DEFAULT_KEYBINDS: KeybindsMap = {
   lantern: 'KeyF',
   crouch: 'KeyC',
   sprint: 'ShiftLeft',
+  focusZoom: 'KeyV',
+  requestHint: 'KeyH',
   pause: 'Escape',
 };
 
@@ -47,6 +51,8 @@ export const KEYBIND_ORDER: ReadonlyArray<KeybindMeta> = [
   { action: 'lantern', fa: 'فانوس / چراغ‌قوه', en: 'Lantern / Flashlight' },
   { action: 'crouch', fa: 'نشستن و خزیدن', en: 'Crouch' },
   { action: 'sprint', fa: 'دویدن', en: 'Sprint' },
+  { action: 'focusZoom', fa: 'بزرگ‌نمایی دید (یا کلیک راست)', en: 'Focus Zoom (or Right-Click)' },
+  { action: 'requestHint', fa: 'راهنمایی', en: 'Hint' },
   { action: 'pause', fa: 'توقف بازی', en: 'Pause' },
 ];
 
@@ -187,6 +193,14 @@ export function matchesActionCode(
   ) {
     return true;
   }
+  if (
+    action === 'focusZoom' &&
+    keybinds.focusZoom === DEFAULT_KEYBINDS.focusZoom &&
+    code === 'KeyZ' &&
+    !isCodeBoundToAnyAction(keybinds, 'KeyZ')
+  ) {
+    return true;
+  }
 
   return false;
 }
@@ -243,6 +257,14 @@ export function isActionKeyPressed(
     keybinds.crouch === DEFAULT_KEYBINDS.crouch &&
     ((keys.ControlLeft && !isCodeBoundToAnyAction(keybinds, 'ControlLeft')) ||
       (keys.ControlRight && !isCodeBoundToAnyAction(keybinds, 'ControlRight')))
+  ) {
+    return true;
+  }
+  if (
+    action === 'focusZoom' &&
+    keybinds.focusZoom === DEFAULT_KEYBINDS.focusZoom &&
+    keys.KeyZ &&
+    !isCodeBoundToAnyAction(keybinds, 'KeyZ')
   ) {
     return true;
   }
@@ -304,6 +326,7 @@ export function formatKeyHint(
   const interactKey = formatKeyCodeLabel(keybinds.interact, lang);
   const lanternKey = formatKeyCodeLabel(keybinds.lantern, lang);
   const inventoryKey = formatKeyCodeLabel(keybinds.inventory, lang);
+  const hintKey = formatKeyCodeLabel(keybinds.requestHint, lang);
   const pauseKey = formatKeyCodeLabel(keybinds.pause, lang);
 
   return text
@@ -313,6 +336,7 @@ export function formatKeyHint(
     .replace(/\[Tab \/ Esc\]/gi, `[${inventoryKey} / ${pauseKey}]`)
     .replace(/\[E\]/g, `[${interactKey}]`)
     .replace(/\[F\]/g, `[${lanternKey}]`)
+    .replace(/\[H\]/g, `[${hintKey}]`)
     .replace(/\[I\]/g, `[${inventoryKey}]`)
     .replace(/\[Tab\]/gi, `[${inventoryKey}]`)
     .replace(/\[ESC\]/gi, `[${pauseKey}]`);

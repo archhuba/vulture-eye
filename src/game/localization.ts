@@ -1,6 +1,8 @@
 import { KITCHEN_STEP2_COPY } from './kitchen/kitchenCopy';
 import type {
+  CaseObjectiveKey,
   GraphicsQuality,
+  HintPuzzleId,
   Inspect3DItemId,
   Language,
   LanternMode,
@@ -127,6 +129,20 @@ export interface LocalizedStrings {
     aboutFooter: string;
     clickToEnterTitle: string;
     clickToEnterSub: string;
+    preGameSetup: {
+      title: string;
+      subtitle: string;
+      modeLabel: string;
+      withHintsTitle: string;
+      withHintsDesc: string;
+      withoutHintsTitle: string;
+      withoutHintsDesc: string;
+      heartConditionLabel: string;
+      heartConditionDesc: string;
+      overwriteWarning: string;
+      confirm: string;
+      cancel: string;
+    };
   };
   loading: {
     preparing: string;
@@ -144,6 +160,53 @@ export interface LocalizedStrings {
     applyingTitle: string;
     stages: Record<'preparing' | 'resolution' | 'shadows' | 'textures' | 'shaders' | 'done', string>;
     lowFpsNotice: string;
+  };
+  hints: {
+    pauseButtonLabel: string;
+    pauseButtonMaxLabel: string;
+    pauseButtonNoneLabel: string;
+    addedSubtitleTitle: string;
+    addedSubtitleBody: string;
+    maxSubtitleBody: string;
+    noActivePuzzleBody: string;
+    zoomButtonLabel: string;
+    closeZoomLabel: string;
+    paperBadge: string;
+    puzzles: Record<
+      HintPuzzleId,
+      {
+        title: string;
+        levelCount: number;
+      }
+    >;
+  };
+  caseObjectives: Record<CaseObjectiveKey, string>;
+  zoom: {
+    touchZoomLabel: string;
+    inspectZoomIn: string;
+    inspectZoomOut: string;
+    inspectResetZoom: string;
+    docZoomOpen: string;
+    docZoomClose: string;
+    docTextLarger: string;
+    docTextNormal: string;
+  };
+  endingStamps: {
+    sectionTitle: string;
+    awardedCountLabel: string;
+    stampedBadge: string;
+    notEarnedBadge: string;
+    stamps: Record<
+      | 'unaided_sleuth'
+      | 'swift_investigator'
+      | 'thorough_archivist'
+      | 'nerves_of_steel'
+      | 'endgame_tactician',
+      {
+        title: string;
+        desc: string;
+      }
+    >;
   };
 }
 
@@ -626,6 +689,23 @@ export const COPY: Record<Language, LocalizedStrings> = {
       aboutFooter: 'الهام‌گرفته از داستان کوتاه «قلب رازگو» اثر ادگار آلن پو',
       clickToEnterTitle: 'برای ورود کلیک کنید',
       clickToEnterSub: 'Click to Enter',
+      preGameSetup: {
+        title: 'تنظیمات پیش از ورود',
+        subtitle: 'حالت راهنما و ایمنی تجربه را برای این پرونده انتخاب کنید',
+        modeLabel: 'انتخاب حالت بازی',
+        withHintsTitle: 'حالت با راهنما',
+        withHintsDesc:
+          'نقاشی‌های راهنمای مرحله‌به‌مرحله از منوی توقف و با کلید میانبر در دسترس خواهند بود.',
+        withoutHintsTitle: 'حالت بدون راهنما (چالش خالص)',
+        withoutHintsDesc:
+          'سامانه راهنمایی در طول این پرونده به‌طور کامل غیرفعال می‌شود.',
+        heartConditionLabel: 'بیماری قلبی دارم (غیرفعال کردن جامپ‌اسکیرهای ناگهانی)',
+        heartConditionDesc:
+          'شوک‌های ناگهانی، فلش‌های کورکننده و لرزش‌های شدید دوربین حذف می‌شوند و داستان بدون وقفه ادامه می‌یابد.',
+        overwriteWarning: 'پیشرفت ذخیره قبلی با شروع جدید پاک می‌شود.',
+        confirm: 'ورود به پرونده',
+        cancel: 'بازگشت',
+      },
     },
     loading: {
       preparing: 'در حال آماده‌سازی عمارت...',
@@ -636,6 +716,44 @@ export const COPY: Record<Language, LocalizedStrings> = {
       enterHouse: 'ورود به خانه',
       clickToEnter: 'CLICK TO ENTER',
       headphones: 'Headphones Recommended',
+    },
+    hints: {
+      pauseButtonLabel: 'راهنمایی',
+      pauseButtonMaxLabel: 'راهنمایی',
+      pauseButtonNoneLabel: 'معمای فعالی نیست',
+      addedSubtitleTitle: 'نقاشی راهنما',
+      addedSubtitleBody: 'یک برگه نقاشی جدید به دفترچه یادداشت اضافه شد.',
+      maxSubtitleBody: 'تمام برگه‌های نقاشی این معما در دفترچه موجود است.',
+      noActivePuzzleBody: 'در این بخش معمای حل‌نشده‌ای برای راهنمایی وجود ندارد.',
+      zoomButtonLabel: 'بزرگ‌نمایی نقاشی',
+      closeZoomLabel: 'بستن نمای بزرگ',
+      paperBadge: 'نقاشی کودکانه',
+      puzzles: {
+        living_room_box: {
+          title: 'نقاشیِ قفل جعبه',
+          levelCount: 4,
+        },
+        living_room_paintings: {
+          title: 'نقاشیِ چهار تابلو',
+          levelCount: 3,
+        },
+        study_library: {
+          title: 'نقاشیِ اتاق مطالعه',
+          levelCount: 4,
+        },
+        kitchen_radio_clock: {
+          title: 'نقاشیِ آشپزخانه',
+          levelCount: 4,
+        },
+        oldman_chess: {
+          title: 'نقاشیِ شطرنج',
+          levelCount: 4,
+        },
+        oldman_floorboard: {
+          title: 'نقاشیِ تخته‌های کف',
+          levelCount: 4,
+        },
+      },
     },
     graphics: {
       tiers: {
@@ -661,6 +779,52 @@ export const COPY: Record<Language, LocalizedStrings> = {
         done: 'تنظیمات گرافیکی اعمال شد.',
       },
       lowFpsNotice: 'افت فریم تشخیص داده شد — می‌توانید گرافیک را از تنظیمات کاهش دهید',
+    },
+    caseObjectives: {
+      living_room: 'اتاق نشیمن — راز صندوق قفل‌دار و فانوس',
+      hallway: 'راهروی اصلی — درهای قفل‌شده عمارت',
+      study: 'اتاق مطالعه — پرونده پزشک و اوراق بایگانی',
+      kitchen: 'آشپزخانه — فرکانس رادیو و ساعت دیواری',
+      stairwell: 'راه‌پله — صعود به طبقه بالا',
+      attic: 'اتاق زیرشیروانی — آخرین رویارویی',
+    },
+    zoom: {
+      touchZoomLabel: 'بزرگ‌نمایی',
+      inspectZoomIn: 'بزرگ‌نمایی بیشتر',
+      inspectZoomOut: 'کوچک‌نمایی',
+      inspectResetZoom: 'بازنشانی بزرگ‌نمایی',
+      docZoomOpen: 'بزرگ‌نمایی سند',
+      docZoomClose: 'بستن بزرگ‌نمایی',
+      docTextLarger: 'متن درشت‌تر',
+      docTextNormal: 'اندازه عادی متن',
+    },
+    endingStamps: {
+      sectionTitle: 'مهرهای پرونده',
+      awardedCountLabel: 'مهر تأیید شده',
+      stampedBadge: 'مهر خورده',
+      notEarnedBadge: 'ثبت نشده',
+      stamps: {
+        unaided_sleuth: {
+          title: 'کارآگاه مستقل',
+          desc: 'تکمیل پرونده بدون استفاده از هیچ کاغذ راهنما',
+        },
+        swift_investigator: {
+          title: 'سرعت عمل',
+          desc: 'پایان دادن به پرونده در کمتر از ۲۵ دقیقه',
+        },
+        thorough_archivist: {
+          title: 'بایگان دقیق',
+          desc: 'گردآوری کامل مدارک، یادداشت پزشک و قطعات بایگانی کتابخانه',
+        },
+        nerves_of_steel: {
+          title: 'اعصاب فولادین',
+          desc: 'تجربه‌ی کامل بازی بدون غیرفعال‌سازی جامپ‌اسکیرها',
+        },
+        endgame_tactician: {
+          title: 'استاد مات',
+          desc: 'حل کامل معمای شطرنج در اتاق زیرشیروانی',
+        },
+      },
     },
   },
   en: {
@@ -1141,6 +1305,23 @@ export const COPY: Record<Language, LocalizedStrings> = {
       aboutFooter: 'Inspired by "The Tell-Tale Heart" by Edgar Allan Poe',
       clickToEnterTitle: 'Click to Enter',
       clickToEnterSub: 'برای ورود کلیک کنید',
+      preGameSetup: {
+        title: 'Investigation Setup',
+        subtitle: 'Choose your hint mode and comfort options before entering the manor',
+        modeLabel: 'Game Mode',
+        withHintsTitle: 'With Hints',
+        withHintsDesc:
+          'Progressive child-sketch hint papers remain available in the Pause Menu and via shortcut.',
+        withoutHintsTitle: 'Without Hints (Pure Challenge)',
+        withoutHintsDesc:
+          'Completely disables the hint system for this entire playthrough.',
+        heartConditionLabel: 'I have a heart condition (Disable sudden jumpscares)',
+        heartConditionDesc:
+          'Suppresses sudden face lunges, blinding flashes, harsh thunderclaps, and violent shakes while keeping all story events and puzzles intact.',
+        overwriteWarning: 'Your previous saved checkpoint will be erased.',
+        confirm: 'Begin Investigation',
+        cancel: 'Back',
+      },
     },
     loading: {
       preparing: 'Preparing the manor...',
@@ -1151,6 +1332,44 @@ export const COPY: Record<Language, LocalizedStrings> = {
       enterHouse: 'Enter House',
       clickToEnter: 'CLICK TO ENTER',
       headphones: 'Headphones Recommended',
+    },
+    hints: {
+      pauseButtonLabel: 'Hint',
+      pauseButtonMaxLabel: 'Hint',
+      pauseButtonNoneLabel: 'No Active Puzzle',
+      addedSubtitleTitle: "Child's Sketch",
+      addedSubtitleBody: 'A hand-drawn sketch has been tucked into your notebook.',
+      maxSubtitleBody: 'All sketches for this puzzle are already in your notebook.',
+      noActivePuzzleBody: 'There is no active unsolved puzzle here right now.',
+      zoomButtonLabel: 'View Full Sketch',
+      closeZoomLabel: 'Close Full View',
+      paperBadge: "Child's Crayon Sketch",
+      puzzles: {
+        living_room_box: {
+          title: 'Lockbox Sketch',
+          levelCount: 4,
+        },
+        living_room_paintings: {
+          title: 'Paintings Sketch',
+          levelCount: 3,
+        },
+        study_library: {
+          title: 'Study Sketch',
+          levelCount: 4,
+        },
+        kitchen_radio_clock: {
+          title: 'Kitchen Sketch',
+          levelCount: 4,
+        },
+        oldman_chess: {
+          title: 'Chess Sketch',
+          levelCount: 4,
+        },
+        oldman_floorboard: {
+          title: 'Floorboards Sketch',
+          levelCount: 4,
+        },
+      },
     },
     graphics: {
       tiers: {
@@ -1177,6 +1396,52 @@ export const COPY: Record<Language, LocalizedStrings> = {
       },
       lowFpsNotice: 'Low FPS detected — consider lowering graphics in Settings',
     },
+    caseObjectives: {
+      living_room: 'Living Room — The Locked Box & Lantern',
+      hallway: 'Main Hallway — The Locked Doors',
+      study: "Study — The Doctor's File & Archive",
+      kitchen: 'Kitchen — Radio Frequency & Wall Clock',
+      stairwell: 'Stairwell — Ascent to the Attic',
+      attic: 'Attic Room — Final Confrontation',
+    },
+    zoom: {
+      touchZoomLabel: 'Focus Zoom',
+      inspectZoomIn: 'Zoom In',
+      inspectZoomOut: 'Zoom Out',
+      inspectResetZoom: 'Reset Zoom',
+      docZoomOpen: 'Zoom Document',
+      docZoomClose: 'Close Zoom',
+      docTextLarger: 'Larger Text',
+      docTextNormal: 'Normal Text',
+    },
+    endingStamps: {
+      sectionTitle: 'Case Commendations',
+      awardedCountLabel: 'Stamps Earned',
+      stampedBadge: 'Stamped',
+      notEarnedBadge: 'Not Earned',
+      stamps: {
+        unaided_sleuth: {
+          title: 'Unaided Sleuth',
+          desc: 'Closed the case without using a single hint sketch',
+        },
+        swift_investigator: {
+          title: 'Swift Investigator',
+          desc: 'Completed the investigation in under 25 minutes',
+        },
+        thorough_archivist: {
+          title: 'Thorough Archivist',
+          desc: "Recovered the ledger, doctor's note, and all study archive scraps",
+        },
+        nerves_of_steel: {
+          title: 'Nerves of Steel',
+          desc: 'Endured the full horror experience with jumpscares enabled',
+        },
+        endgame_tactician: {
+          title: 'Endgame Tactician',
+          desc: 'Solved the attic endgame chess puzzle',
+        },
+      },
+    },
   },
 };
 
@@ -1185,6 +1450,7 @@ const SPEAKER_FA_TO_EN: Record<string, string> = {
   'مادر': 'Mother',
   'مادر (پشت در)': 'Mother (Behind the Door)',
   'مأمور': 'Officer',
+  'مأمور پلیس': 'Police Officer',
   'پیرمرد': 'The Old Man',
   'درِ خروجی': 'Living Room Door',
   'درِ راهرو': 'Hallway Door',
@@ -1266,8 +1532,24 @@ function registerFaToEnPair(fa: string, en: string) {
       'Smoked glass lens and oil fitted onto the brass lantern.',
     ],
     [
-      'بفرمایید داخل... صدای فریاد؟ آه، بله، آن فریاد خود من در خواب بود. کابوس دیده بودم. و پیرمرد؟ او امروز صبح به ییلاق رفته است. بیایید، بیایید داخل و همه‌جای خانه را بگردید!',
-      'Please come inside... A scream? Oh, yes, that was me crying out in my sleep. I had a nightmare. And the old man? He left for the countryside this morning. Come, come inside and search anywhere in the house!',
+      'این صدا فریاد مال چیه؟',
+      'Where did that scream come from?',
+    ],
+    [
+      'صدای فریاد؟... اوه آره آره ببخشید صدای فریاد خود من توی خواب بود. می‌دونید کابوس دیده بودم.',
+      'A scream?... Oh, yeah, yeah, sorry, that was my own scream in my sleep. You know, I was having a nightmare.',
+    ],
+    [
+      'خب اون پیرمرده کوش؟',
+      'Well, where is that old man?',
+    ],
+    [
+      'پیرمرد؟ آها اون امروز صبح رفت ییلاق.',
+      'The old man? Oh, he went up to the countryside cabin this morning.',
+    ],
+    [
+      'بفرمایید داخل. همه جای خونه رو بگردید. باز در خدمتم.',
+      "Please come inside. Search the entire house. I'm at your service.",
     ],
     [
       'خانم، این‌جا هیچ پیرمردی زندگی نمی‌کنه... تمام وسایل این اتاق سال‌هاست خاک خورده. آینه هم شکسته و دستش زخمی شده.',
@@ -1282,8 +1564,8 @@ function registerFaToEnPair(fa: string, en: string) {
       "Why won't they leave? Why are they whispering and smiling? They hear the sound! They must hear it and they're mocking me! God, this damned beating won't stop... louder... louder... I can't take it anymore!",
     ],
     [
-      'پسرم به آینه نگاه کن... کسی این‌جا نیست، تو فقط خودت این‌جایی.',
-      "Look in the mirror, my son... nobody is here, it's only you.",
+      'پسرم، به آینه نگاه کن. عزیزم، تو فقط خودت اینجایی.',
+      "My son, look in the mirror. Sweetheart, you're the only one here.",
     ],
     [
       'بس است! دیگر دروغ نمی‌گویم! هیچ پیرمردی نبود... همه‌اش در سر خودم بود! این‌جاست، زیر همین تخته‌ها!',

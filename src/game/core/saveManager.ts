@@ -24,6 +24,12 @@ export interface CheckpointSaveData {
   loopCount: number;
   hasPlayedLivingroomNarrator?: boolean;
   kitchenOpenContainers?: string[];
+  accumulatedPlayTimeSeconds: number;
+  totalHintsUsed: number;
+  hintsEnabled: boolean;
+  heartConditionMode: boolean;
+  studyArchiveComplete?: boolean;
+  chessSolved?: boolean;
   updatedAt: string;
 }
 
@@ -47,6 +53,12 @@ export interface SaveCheckpointInput {
   loopCount?: number;
   hasPlayedLivingroomNarrator?: boolean;
   kitchenOpenContainers?: string[];
+  accumulatedPlayTimeSeconds?: number;
+  totalHintsUsed?: number;
+  hintsEnabled?: boolean;
+  heartConditionMode?: boolean;
+  studyArchiveComplete?: boolean;
+  chessSolved?: boolean;
 }
 
 function isFiniteNum(v: unknown): v is number {
@@ -99,6 +111,15 @@ function parseAndValidateSave(raw: string | null): CheckpointSaveData | null {
       isFiniteNum(parsed.loopCount) && parsed.loopCount >= 0
         ? Math.floor(parsed.loopCount)
         : 0;
+    const accumulatedPlayTimeSeconds =
+      isFiniteNum(parsed.accumulatedPlayTimeSeconds) &&
+      parsed.accumulatedPlayTimeSeconds >= 0
+        ? parsed.accumulatedPlayTimeSeconds
+        : 0;
+    const totalHintsUsed =
+      isFiniteNum(parsed.totalHintsUsed) && parsed.totalHintsUsed >= 0
+        ? Math.floor(parsed.totalHintsUsed)
+        : 0;
 
     return {
       version: 1,
@@ -123,6 +144,17 @@ function parseAndValidateSave(raw: string | null): CheckpointSaveData | null {
       kitchenOpenContainers: isStringArray(parsed.kitchenOpenContainers)
         ? [...parsed.kitchenOpenContainers]
         : [],
+      accumulatedPlayTimeSeconds,
+      totalHintsUsed,
+      hintsEnabled: typeof parsed.hintsEnabled === 'boolean' ? parsed.hintsEnabled : true,
+      heartConditionMode:
+        typeof parsed.heartConditionMode === 'boolean' ? parsed.heartConditionMode : false,
+      studyArchiveComplete:
+        typeof parsed.studyArchiveComplete === 'boolean'
+          ? parsed.studyArchiveComplete
+          : undefined,
+      chessSolved:
+        typeof parsed.chessSolved === 'boolean' ? parsed.chessSolved : undefined,
       updatedAt:
         typeof parsed.updatedAt === 'string' && parsed.updatedAt
           ? parsed.updatedAt
@@ -176,10 +208,36 @@ class SaveManager {
   }
 
   public saveCheckpoint(input: SaveCheckpointInput): CheckpointSaveData {
+    const existingSave = this.getValidSave();
     const loopCount =
       typeof input.loopCount === 'number' && Number.isFinite(input.loopCount)
         ? Math.max(0, Math.floor(input.loopCount))
         : this.getLoopCount();
+    const accumulatedPlayTimeSeconds =
+      isFiniteNum(input.accumulatedPlayTimeSeconds) &&
+      input.accumulatedPlayTimeSeconds >= 0
+        ? Number(input.accumulatedPlayTimeSeconds.toFixed(2))
+        : (existingSave?.accumulatedPlayTimeSeconds ?? 0);
+    const totalHintsUsed =
+      isFiniteNum(input.totalHintsUsed) && input.totalHintsUsed >= 0
+        ? Math.floor(input.totalHintsUsed)
+        : (existingSave?.totalHintsUsed ?? 0);
+    const hintsEnabled =
+      typeof input.hintsEnabled === 'boolean'
+        ? input.hintsEnabled
+        : (existingSave?.hintsEnabled ?? true);
+    const heartConditionMode =
+      typeof input.heartConditionMode === 'boolean'
+        ? input.heartConditionMode
+        : (existingSave?.heartConditionMode ?? false);
+    const studyArchiveComplete =
+      typeof input.studyArchiveComplete === 'boolean'
+        ? input.studyArchiveComplete
+        : existingSave?.studyArchiveComplete;
+    const chessSolved =
+      typeof input.chessSolved === 'boolean'
+        ? input.chessSolved
+        : existingSave?.chessSolved;
 
     const payload: CheckpointSaveData = {
       version: 1,
@@ -204,6 +262,12 @@ class SaveManager {
       kitchenOpenContainers: Array.isArray(input.kitchenOpenContainers)
         ? Array.from(new Set(input.kitchenOpenContainers))
         : [],
+      accumulatedPlayTimeSeconds,
+      totalHintsUsed,
+      hintsEnabled,
+      heartConditionMode,
+      studyArchiveComplete,
+      chessSolved,
       updatedAt: new Date().toISOString(),
     };
 
@@ -276,7 +340,11 @@ class SaveManager {
    * Called when choosing "Continue" on Ending 2 (Denial / Eternal Loop):
    * Increments loopCount and resets the saved checkpoint to Act 1 — The Living Room.
    */
-  public incrementLoopAndResetToAct1(): CheckpointSaveData {
+  public incrementLoopAndResetToAct1(options?: {
+    hintsEnabled?: boolean;
+    heartConditionMode?: boolean;
+  }): CheckpointSaveData {
+    const existing = this.getValidSave();
     const nextLoopCount = this.getLoopCount() + 1;
     this.setPersistedLoopCount(nextLoopCount);
     return this.saveCheckpoint({
@@ -294,6 +362,13 @@ class SaveManager {
       lanternOn: false,
       loopCount: nextLoopCount,
       hasPlayedLivingroomNarrator: false,
+      accumulatedPlayTimeSeconds: 0,
+      totalHintsUsed: 0,
+      hintsEnabled: options?.hintsEnabled ?? existing?.hintsEnabled ?? true,
+      heartConditionMode:
+        options?.heartConditionMode ?? existing?.heartConditionMode ?? false,
+      studyArchiveComplete: false,
+      chessSolved: false,
     });
   }
 }

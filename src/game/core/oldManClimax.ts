@@ -30,6 +30,7 @@ export interface OldManClimaxCallbacks {
   onBoostStress: (minStress: number) => void;
   getLanguage: () => Language;
   getAudioOptions: () => ClimaxAudioOptions;
+  isHeartConditionMode?: () => boolean;
 }
 
 export interface ClimaxUpdateOutput {
@@ -1133,13 +1134,21 @@ export class OldManClimaxController {
       const dot = _curForwardXZ.dot(_refForwardXZ);
 
       if (dot > 0.56 || this.stageTimer >= 10.0) {
-        // Trigger Standing Old Man in face + blinding lightning flash + thunderclap!
-        this.stage = 'jumpscare_flash';
-        this.stageTimer = 0;
-        this.callbacks.onBoostStress(98);
-        this.setStandingJumpscareActive(camera, true, 0, dt);
-        this.callbacks.onTriggerLightningFlash(2.1);
-        this.horrorAudio.playJumpscareLightningCrash(this.callbacks.getAudioOptions());
+        if (this.callbacks.isHeartConditionMode?.()) {
+          // Heart Condition Mode: smoothly fade to black & reveal without jumpscare lunge or flash
+          this.stage = 'blackout';
+          this.stageTimer = 0;
+          this.setStandingJumpscareActive(camera, false);
+          this.setBlackoutOpacity(0.02);
+        } else {
+          // Trigger Standing Old Man in face + blinding lightning flash + thunderclap!
+          this.stage = 'jumpscare_flash';
+          this.stageTimer = 0;
+          this.callbacks.onBoostStress(98);
+          this.setStandingJumpscareActive(camera, true, 0, dt);
+          this.callbacks.onTriggerLightningFlash(2.1);
+          this.horrorAudio.playJumpscareLightningCrash(this.callbacks.getAudioOptions());
+        }
       }
       return { yaw, pitch, blockPlayerLook: false };
     }
@@ -1160,6 +1169,15 @@ export class OldManClimaxController {
     }
 
     if (this.stage === 'blackout') {
+      if (this.callbacks.isHeartConditionMode?.()) {
+        const fadeInBlack = Math.min(1, this.stageTimer / 0.45);
+        this.setBlackoutOpacity(fadeInBlack);
+        if (fadeInBlack >= 1 && !this.remainsGroup.visible) {
+          this.callbacks.onSetBedNeatAndEmpty();
+          window.dispatchEvent(new CustomEvent('cheshm:revealBedroomWallCouplet'));
+          this.remainsGroup.visible = true;
+        }
+      }
       if (this.stageTimer >= 2.0) {
         this.stage = 'fade_in';
         this.stageTimer = 0;

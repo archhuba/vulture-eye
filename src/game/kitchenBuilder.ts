@@ -47,6 +47,7 @@ export interface KitchenRoomResult {
   collectStairwellKey: (sfxVolume: number, muted: boolean) => boolean;
   isInsideKitchen: (x: number, z: number) => boolean;
   pulseDrainKeyGlint: () => void;
+  setHeartConditionMode?: (enabled: boolean) => void;
   setGraphicsQuality?: (quality: ResolvedGraphicsQuality) => void;
   update: (
     elapsed: number,
@@ -2024,6 +2025,11 @@ export function buildAct2Kitchen(textures: ProceduralTexturePack): KitchenRoomRe
   let wasSurgeActive = false;
   let lastSfxVolume = 0.85;
   let lastMuted = false;
+  let heartConditionMode = false;
+
+  const setHeartConditionMode = (enabled: boolean) => {
+    heartConditionMode = enabled;
+  };
 
   const setGraphicsQuality = (quality: ResolvedGraphicsQuality) => {
     if (kitchenDisposed) return;
@@ -2199,6 +2205,15 @@ export function buildAct2Kitchen(textures: ProceduralTexturePack): KitchenRoomRe
 
     // 1. Overhead kitchen bulb & staggered cabinet door / drawer slams (100ms–180ms stagger)
     if (surgeActive) {
+      if (heartConditionMode) {
+        wasSurgeActive = true;
+        overheadLight.intensity = 2.15;
+        bulbGlassMat.emissiveIntensity = 1.1;
+        if (volumetricEnabled) {
+          haloMat.opacity = 0.4;
+        }
+        return;
+      }
       if (!wasSurgeActive) {
         wasSurgeActive = true;
         resetCabinetSlamFlags();
@@ -2708,6 +2723,7 @@ export function buildAct2Kitchen(textures: ProceduralTexturePack): KitchenRoomRe
     collectStairwellKey,
     isInsideKitchen,
     pulseDrainKeyGlint,
+    setHeartConditionMode,
     setGraphicsQuality,
     update,
     dispose,

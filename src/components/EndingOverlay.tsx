@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Crown, Eye, FolderCheck, Shield, Timer } from 'lucide-react';
 import { CreditsScreen } from './CreditsScreen';
 import { DeveloperNotesModal } from './DeveloperNotesModal';
+import { COPY } from '../game/localization';
 import type { EndingRunStats, GamePhase, Language } from '../game/types';
 
 export interface EndingOverlayProps {
@@ -53,12 +55,10 @@ const DENIAL_PARAGRAPHS_EN: readonly string[] = [
 const DENIAL_FINAL_LINE_EN =
   'He who fears waking up is condemned to live a single night a thousand times.';
 
-// Final text & AI case dossier finish fading in at ~14.8s (13400ms start + 1400ms transition),
-// followed by a comfortable reading pause (or instant manual proceed) before Credits.
+// Final text & AI case dossier finish fading in at ~14.8s (13400ms start + 1400ms transition).
+// Credits are triggered strictly when the player clicks "Continue to Credits".
 const AWAKENING_STAGE_DELAYS_MS = [350, 3400, 7200, 11000, 13400];
 const DENIAL_STAGE_DELAYS_MS = [550, 3600, 7200, 11200, 13400];
-const EPILOGUE_READING_PAUSE_MS = 24000;
-const EPILOGUE_FINAL_FADE_MS = 1400;
 const EPILOGUE_EXIT_FADE_MS = 900;
 const CASE_ANALYSIS_TIMEOUT_MS = 8000;
 
@@ -86,18 +86,30 @@ function buildFallbackCaseEvaluation(
   const thorough = stats.cluesCount >= 8;
   const methodical = stats.wrongAttempts <= 2;
   const deliberate = stats.playTimeSeconds >= 600;
+  const unaided = stats.totalHintsUsed === 0;
+  const lightHints = stats.totalHintsUsed > 0 && stats.totalHintsUsed <= 3;
+  const durationText = formatDuration(stats.playTimeSeconds, language);
+  const hintsText = localizeDigits(stats.totalHintsUsed, language);
 
   if (language === 'fa') {
+    const hintClause = unaided
+      ? 'تمامِ معماهای خانه را کاملاً بدون کمک و بدون استفاده از حتی یک برگه راهنمای کودکانه به تنهایی گشود'
+      : lightHints
+        ? `با اتکای محدود به ${hintsText} برگه نقاشیِ راهنما در گره‌های کلیدی مسیر خود را پیدا کرد`
+        : `در طول مسیر بارها به ${hintsText} برگه نقاشیِ راهنمای کودکانه تکیه کرد تا از بن‌بست‌ها عبور کند`;
+
     if (isDenial) {
       const profileTitle = thorough
-        ? 'الگوی رفتاری: بازجویِ گرفتار در حافظه'
+        ? unaided
+          ? 'الگوی رفتاری: ذهنِ تیزبینِ گرفتار در انکار'
+          : 'الگوی رفتاری: بازجویِ گرفتار در حافظه'
         : 'الگوی رفتاری: گریزِ تدافعی از مواجهه';
       const firstPara = thorough
-        ? `با وجود گردآوریِ ${localizeDigits(stats.cluesCount, 'fa')} سرنخ و سند از گوشه‌وکنارِ خانه، سوژه در لحظه نهاییِ آینه ترجیح داد حقیقتِ عریان را پشتِ دیوارِ انکار پنهان کند. ذهنِ او نشانه‌ها را دقیق کنار هم چید، اما پذیرشِ رنجِ نهفته در آن‌ها را به شبی دیگر موکول کرد.`
-        : `سوژه با ثبتِ ${localizeDigits(stats.cluesCount, 'fa')} سند و نشانه‌ی پراکنده، پیش از آنکه تمامِ لایه‌های حافظه را بگشاید در برابر آینه‌ی شکسته عقب نشست. خاموش شدنِ فانوس نشان می‌دهد مکانیزمِ دفاعیِ ذهن هنوز «پیرمرد» را به عنوان سپری در برابرِ سوگواری حفظ کرده است.`;
+        ? `با وجود گردآوریِ ${localizeDigits(stats.cluesCount, 'fa')} سرنخ و سند در مدت ${durationText}، سوژه در لحظه نهاییِ آینه ترجیح داد حقیقتِ عریان را پشتِ دیوارِ انکار پنهان کند. ذهنِ او نشانه‌ها را دقیق کنار هم چید، اما پذیرشِ رنجِ نهفته در آن‌ها را به شبی دیگر موکول کرد.`
+        : `سوژه پس از ${durationText} جست‌وجو و ثبتِ ${localizeDigits(stats.cluesCount, 'fa')} سند پراکنده، پیش از آنکه تمامِ لایه‌های حافظه را بگشاید در برابر آینه‌ی شکسته عقب نشست. خاموش شدنِ فانوس نشان می‌دهد مکانیزمِ دفاعیِ ذهن هنوز «پیرمرد» را به عنوان سپری در برابرِ سوگواری حفظ کرده است.`;
       const secondPara = methodical
-        ? 'دقت در گشودن قفل‌ها و کم‌خطا بودنِ استنتاج‌ها نشان از هوشیاریِ تحلیلیِ بالا دارد، اما همین کنترل‌گری در لحظه‌ی اعتراف به قفلی تازه تبدیل شد و چرخه‌ی شبانه را دوباره به حرکت درآورد.'
-        : 'شتاب‌زدگی و آزمون‌وخطاهای مکرر در مسیر جست‌وجو، اضطرابِ پنهانی را آشکار می‌کند که سرانجام در اتاقِ طبقه بالا بر اراده‌ی بیدار شدن غلبه کرد.';
+        ? `سوژه ${hintClause} و با کمترین خطا قفل‌ها را پشت سر گذاشت؛ با این حال، همین نیاز به کنترل در لحظه‌ی اعتراف به قفلی تازه تبدیل شد و چرخه‌ی شبانه را دوباره به حرکت درآورد.`
+        : `سوژه ${hintClause}، اما شتاب‌زدگی و آزمون‌وخطاهای مکرر در مسیر جست‌وجو، اضطرابِ پنهانی را آشکار می‌کند که سرانجام در اتاقِ طبقه بالا بر اراده‌ی بیدار شدن غلبه کرد.`;
       return {
         profileTitle,
         paragraphs: [firstPara, secondPara],
@@ -105,17 +117,19 @@ function buildFallbackCaseEvaluation(
       };
     }
 
-    const profileTitle = thorough
-      ? 'الگوی رفتاری: کارآگاهِ حقیقت‌جو و بیدار'
-      : 'الگوی رفتاری: عبورِ شجاعانه از مهِ انکار';
+    const profileTitle = unaided && thorough
+      ? 'الگوی رفتاری: کارآگاهِ خودکفا و بیدار'
+      : thorough
+        ? 'الگوی رفتاری: کارآگاهِ حقیقت‌جو و بیدار'
+        : 'الگوی رفتاری: عبورِ شجاعانه از مهِ انکار';
     const firstPara = thorough
-      ? `بررسیِ ${localizeDigits(stats.cluesCount, 'fa')} مدرک و یادداشتِ بایگانی‌شده نشان می‌دهد سوژه بدونِ چشم‌پوشی از جزئیاتِ تلخ، لایه‌به‌لایه به هسته‌ی اصلیِ توهم نفوذ کرد. در مواجهه با آینه‌ی شکسته، پیوندِ منطقیِ شواهد بر ترسِ دیرینه پیروز شد.`
-      : `هرچند بخشی از اسنادِ پراکنده در سایه‌های خانه باقی ماند، اما ${localizeDigits(stats.cluesCount, 'fa')} سرنخِ کلیدی برای شکستنِ طلسمِ انکار کافی بود. سوژه در لحظه‌ی سرنوشت‌ساز، به‌جای فرار به تاریکی، به تپشِ واقعیِ قلبِ خود گوش سپرد.`;
+      ? `بررسیِ ${localizeDigits(stats.cluesCount, 'fa')} مدرک و یادداشت در طول ${durationText} کاوش نشان می‌دهد سوژه بدونِ چشم‌پوشی از جزئیاتِ تلخ، لایه‌به‌لایه به هسته‌ی اصلیِ توهم نفوذ کرد. در مواجهه با آینه‌ی شکسته، پیوندِ منطقیِ شواهد بر ترسِ دیرینه پیروز شد.`
+      : `هرچند بخشی از اسنادِ پراکنده در سایه‌های خانه باقی ماند، اما ${localizeDigits(stats.cluesCount, 'fa')} سرنخِ کلیدی در ${durationText} کاوش برای شکستنِ طلسمِ انکار کافی بود. سوژه در لحظه‌ی سرنوشت‌ساز، به‌جای فرار به تاریکی، به تپشِ واقعیِ قلبِ خود گوش سپرد.`;
     const secondPara = deliberate
-      ? 'ریتمِ صبورانه و تأمل‌برانگیزِ کاوش نشان از ذهنی دارد که برای درکِ کاملِ ماجرا عجله نکرد؛ همین مکثِ آگاهانه زمینه‌ی رهایی از تصویرِ پیرمرد و بازگشت به نورِ صبح را فراهم ساخت.'
+      ? `سوژه ${hintClause} و با ریتمی صبورانه و تأمل‌برانگیز پیش رفت؛ همین مکثِ آگاهانه زمینه‌ی رهایی از تصویرِ پیرمرد و بازگشت به نورِ صبح را فراهم ساخت.`
       : methodical
-        ? 'تصمیم‌گیریِ قاطع و کم‌خطا در حل معماهای خانه، تمرکزِ ذهنیِ استواری را ثبت کرده است که سرانجام توانست صدای مادر را از میانِ اضطراب بازشناسد.'
-        : 'با وجودِ لغزش‌ها و تردیدهای میانی در قفل‌ها و قفسه‌ها، پافشاریِ سوژه تا پایانِ بازجویی ثابت کرد که اراده‌ی مواجهه با حقیقت از وزنِ عذاب وجدان نیرومندتر است.';
+        ? `سوژه ${hintClause} و با تصمیم‌گیریِ قاطع و کم‌خطا در حل معماهای خانه، تمرکزِ ذهنیِ استواری را ثبت کرد که سرانجام توانست صدای مادر را از میانِ اضطراب بازشناسد.`
+        : `سوژه ${hintClause} و با وجودِ لغزش‌ها و تردیدهای میانی در قفل‌ها و قفسه‌ها، تا پایانِ بازجویی ایستاد تا اراده‌ی مواجهه با حقیقت بر وزنِ عذاب وجدان پیروز شود.`;
     return {
       profileTitle,
       paragraphs: [firstPara, secondPara],
@@ -123,16 +137,24 @@ function buildFallbackCaseEvaluation(
     };
   }
 
+  const hintClauseEn = unaided
+    ? 'solved the house’s puzzles completely unaided without consulting a single child-drawn hint paper'
+    : lightHints
+      ? `consulted ${hintsText} child-drawn hint ${stats.totalHintsUsed === 1 ? 'sketch' : 'sketches'} sparingly at key bottlenecks`
+      : `leaned repeatedly on ${hintsText} child-drawn hint sketches to navigate the house’s traps`;
+
   if (isDenial) {
     const profileTitle = thorough
-      ? 'Psychological Profile: The Reluctant Investigator'
+      ? unaided
+        ? 'Psychological Profile: Self-Reliant Mind Trapped in Denial'
+        : 'Psychological Profile: The Reluctant Investigator'
       : 'Psychological Profile: Defensive Evasion';
     const firstPara = thorough
-      ? `Despite assembling ${stats.cluesCount} clues and case documents across the house, the subject chose to seal the truth behind the cracked mirror at the final threshold. Analytical perception was sharp enough to uncover the evidence, yet emotional defense overrode acceptance.`
-      : `With ${stats.cluesCount} recovered fragments, the subject stepped back from the cracked glass before every corner of memory was illuminated. Extinguishing the lantern confirms the mind still clings to the figure of the Old Man as armor against grief.`;
+      ? `Despite assembling ${stats.cluesCount} clues and case documents across ${durationText} of exploration, the subject chose to seal the truth behind the cracked mirror at the final threshold. Analytical perception was sharp enough to uncover the evidence, yet emotional defense overrode acceptance.`
+      : `After ${durationText} in the dark and ${stats.cluesCount} recovered fragments, the subject stepped back from the cracked glass before every corner of memory was illuminated. Extinguishing the lantern confirms the mind still clings to the figure of the Old Man as armor against grief.`;
     const secondPara = methodical
-      ? 'Low error rates across the house locks reveal disciplined reasoning, yet that same need for control turned inward at the moment of confession—resetting the midnight cycle once again.'
-      : 'Repeated false leads along the investigation mirror an underlying restlessness that ultimately tipped the balance toward denial in the upstairs bedroom.';
+      ? `The subject ${hintClauseEn} and maintained low error rates across the house locks, yet that same need for control turned inward at the moment of confession—resetting the midnight cycle once again.`
+      : `Although the subject ${hintClauseEn}, repeated false leads along the investigation mirror an underlying restlessness that ultimately tipped the balance toward denial in the upstairs bedroom.`;
     return {
       profileTitle,
       paragraphs: [firstPara, secondPara],
@@ -140,17 +162,19 @@ function buildFallbackCaseEvaluation(
     };
   }
 
-  const profileTitle = thorough
-    ? 'Psychological Profile: Lucidity Through Evidence'
-    : 'Psychological Profile: Instinctive Awakening';
+  const profileTitle = unaided && thorough
+    ? 'Psychological Profile: Unaided Lucidity'
+    : thorough
+      ? 'Psychological Profile: Lucidity Through Evidence'
+      : 'Psychological Profile: Instinctive Awakening';
   const firstPara = thorough
-    ? `By cataloguing ${stats.cluesCount} distinct documents and clues, the subject dismantled the hallucination piece by piece without turning away from painful details. At the cracked mirror, forensic clarity triumphed over years of buried guilt.`
-    : `Even with shadows left unexplored, ${stats.cluesCount} decisive clues proved enough to fracture the illusion. When the final choice arrived, the subject listened to the heartbeat beneath the floorboards instead of retreating into darkness.`;
+    ? `By cataloguing ${stats.cluesCount} distinct documents and clues over ${durationText}, the subject dismantled the hallucination piece by piece without turning away from painful details. At the cracked mirror, forensic clarity triumphed over years of buried guilt.`
+    : `Even with shadows left unexplored, ${stats.cluesCount} decisive clues uncovered across ${durationText} proved enough to fracture the illusion. When the final choice arrived, the subject listened to the heartbeat beneath the floorboards instead of retreating into darkness.`;
   const secondPara = deliberate
-    ? 'A measured, deliberate investigative pace points to a mind willing to sit with discomfort until every pattern aligned—opening the way back to morning light.'
+    ? `Having ${hintClauseEn}, a measured and deliberate investigative pace points to a mind willing to sit with discomfort until every pattern aligned—opening the way back to morning light.`
     : methodical
-      ? 'Decisive problem-solving with minimal false leads reflects steady composure under mounting dread, allowing the subject to recognize his mother’s voice through the storm.'
-      : 'Despite moments of hesitation and false leads among the locks and shelves, persistence carried the investigation past self-deception and into release.';
+      ? `Having ${hintClauseEn}, decisive problem-solving with minimal false leads reflects steady composure under mounting dread, allowing the subject to recognize his mother’s voice through the storm.`
+      : `Having ${hintClauseEn}, persistence through moments of hesitation and false leads among the locks and shelves carried the investigation past self-deception and into release.`;
   return {
     profileTitle,
     paragraphs: [firstPara, secondPara],
@@ -239,13 +263,74 @@ export const EndingOverlay: React.FC<EndingOverlayProps> = ({
       cluesCount: Math.max(0, Math.round(runStats?.cluesCount ?? 0)),
       puzzlesSolvedCount: Math.max(0, Math.round(runStats?.puzzlesSolvedCount ?? 0)),
       wrongAttempts: Math.max(0, Math.round(runStats?.wrongAttempts ?? 0)),
+      totalHintsUsed: Math.max(0, Math.round(runStats?.totalHintsUsed ?? 0)),
+      hintsEnabled: runStats?.hintsEnabled ?? true,
+      heartConditionMode: runStats?.heartConditionMode ?? false,
+      studyAllDocumentsCollected: runStats?.studyAllDocumentsCollected ?? false,
+      chessSolved: runStats?.chessSolved ?? false,
     }),
     [
       runStats?.playTimeSeconds,
       runStats?.cluesCount,
       runStats?.puzzlesSolvedCount,
       runStats?.wrongAttempts,
+      runStats?.totalHintsUsed,
+      runStats?.hintsEnabled,
+      runStats?.heartConditionMode,
+      runStats?.studyAllDocumentsCollected,
+      runStats?.chessSolved,
     ],
+  );
+
+  const achievementStamps = useMemo(() => {
+    const stampsCopy = COPY[language].endingStamps.stamps;
+    return [
+      {
+        id: 'unaided_sleuth' as const,
+        earned: !normalizedStats.hintsEnabled || normalizedStats.totalHintsUsed === 0,
+        icon: Eye,
+        tilt: '-1.3deg',
+        title: stampsCopy.unaided_sleuth.title,
+        desc: stampsCopy.unaided_sleuth.desc,
+      },
+      {
+        id: 'swift_investigator' as const,
+        earned: normalizedStats.playTimeSeconds > 0 && normalizedStats.playTimeSeconds < 1500,
+        icon: Timer,
+        tilt: '1.1deg',
+        title: stampsCopy.swift_investigator.title,
+        desc: stampsCopy.swift_investigator.desc,
+      },
+      {
+        id: 'thorough_archivist' as const,
+        earned: Boolean(normalizedStats.studyAllDocumentsCollected),
+        icon: FolderCheck,
+        tilt: '-0.9deg',
+        title: stampsCopy.thorough_archivist.title,
+        desc: stampsCopy.thorough_archivist.desc,
+      },
+      {
+        id: 'nerves_of_steel' as const,
+        earned: !normalizedStats.heartConditionMode,
+        icon: Shield,
+        tilt: '1.2deg',
+        title: stampsCopy.nerves_of_steel.title,
+        desc: stampsCopy.nerves_of_steel.desc,
+      },
+      {
+        id: 'endgame_tactician' as const,
+        earned: Boolean(normalizedStats.chessSolved),
+        icon: Crown,
+        tilt: '-1.1deg',
+        title: stampsCopy.endgame_tactician.title,
+        desc: stampsCopy.endgame_tactician.desc,
+      },
+    ];
+  }, [language, normalizedStats]);
+
+  const earnedStampsCount = useMemo(
+    () => achievementStamps.filter((s) => s.earned).length,
+    [achievementStamps],
   );
 
   const endingTitle = useMemo(() => {
@@ -286,14 +371,28 @@ export const EndingOverlay: React.FC<EndingOverlayProps> = ({
     setAnalysisLoading(true);
     setAnalysisReport(null);
 
+    const hintProfileSummary =
+      language === 'fa'
+        ? normalizedStats.totalHintsUsed === 0
+          ? 'حل پرونده کاملاً بدون کمک و بدون استفاده از برگه‌های راهنما (۰ راهنمایی)'
+          : `استفاده از ${localizeDigits(normalizedStats.totalHintsUsed, 'fa')} برگه راهنمای کودکانه در طول پرونده`
+        : normalizedStats.totalHintsUsed === 0
+          ? 'Solved the case completely unaided (0 hints used)'
+          : `Used ${normalizedStats.totalHintsUsed} child-sketch hint(s) during the investigation`;
+
     const requestBody = {
       endingTitle,
       playTimeSeconds: normalizedStats.playTimeSeconds,
       cluesCount: normalizedStats.cluesCount,
       wrongAttempts: normalizedStats.wrongAttempts,
       puzzlesSolvedCount: normalizedStats.puzzlesSolvedCount,
+      totalHintsUsed: normalizedStats.totalHintsUsed,
       endingVariant: isDenial ? 'denial' : 'awakening',
       language,
+      promptContext:
+        language === 'fa'
+          ? `مدت زمان واقعی کل کاوش: ${formatDuration(normalizedStats.playTimeSeconds, 'fa')} (${normalizedStats.playTimeSeconds} ثانیه) | سرنخ‌ها: ${normalizedStats.cluesCount} | تلاش‌های نادرست: ${normalizedStats.wrongAttempts} | ${hintProfileSummary}. لطفاً در تحلیل خود به استفاده یا عدم استفاده از راهنمایی‌ها و مدت زمان کل بازی اشاره کن.`
+          : `Total cumulative playtime: ${formatDuration(normalizedStats.playTimeSeconds, 'en')} (${normalizedStats.playTimeSeconds}s) | Clues collected: ${normalizedStats.cluesCount} | Wrong attempts: ${normalizedStats.wrongAttempts} | ${hintProfileSummary}. Please comment on hint usage and total playtime in the evaluation.`,
     };
 
     void (async () => {
@@ -335,7 +434,7 @@ export const EndingOverlay: React.FC<EndingOverlayProps> = ({
     };
   }, [phase, isDenial, language, endingTitle, normalizedStats]);
 
-  // Epilogue staged reveal + gentle auto-advance timer to Credits
+  // Epilogue staged reveal (remains open until player clicks Continue to Credits)
   useEffect(() => {
     if (creditsFadeTimerRef.current !== null) {
       window.clearTimeout(creditsFadeTimerRef.current);
@@ -366,12 +465,7 @@ export const EndingOverlay: React.FC<EndingOverlayProps> = ({
 
     if (prefersReducedMotion) {
       setRevealedCount(delays.length);
-      const autoTimer = window.setTimeout(() => {
-        transitionToCredits();
-      }, EPILOGUE_READING_PAUSE_MS);
-
       return () => {
-        window.clearTimeout(autoTimer);
         if (creditsFadeTimerRef.current !== null) {
           window.clearTimeout(creditsFadeTimerRef.current);
           creditsFadeTimerRef.current = null;
@@ -385,16 +479,6 @@ export const EndingOverlay: React.FC<EndingOverlayProps> = ({
       }, delayMs),
     );
 
-    const lastRevealStartMs = delays[delays.length - 1] ?? 13400;
-    const readingHoldStartMs = lastRevealStartMs + EPILOGUE_FINAL_FADE_MS;
-    const epilogueFadeStartMs = readingHoldStartMs + EPILOGUE_READING_PAUSE_MS;
-
-    timers.push(
-      window.setTimeout(() => {
-        transitionToCredits();
-      }, epilogueFadeStartMs),
-    );
-
     return () => {
       timers.forEach((id) => window.clearTimeout(id));
       if (creditsFadeTimerRef.current !== null) {
@@ -402,7 +486,7 @@ export const EndingOverlay: React.FC<EndingOverlayProps> = ({
         creditsFadeTimerRef.current = null;
       }
     };
-  }, [phase, isDenial, transitionToCredits]);
+  }, [phase, isDenial]);
 
   const awakeningParagraphs = isFa ? AWAKENING_PARAGRAPHS_FA : AWAKENING_PARAGRAPHS_EN;
   const denialParagraphs = isFa ? DENIAL_PARAGRAPHS_FA : DENIAL_PARAGRAPHS_EN;
@@ -411,6 +495,7 @@ export const EndingOverlay: React.FC<EndingOverlayProps> = ({
   const formattedDuration = formatDuration(normalizedStats.playTimeSeconds, language);
   const formattedClues = localizeDigits(normalizedStats.cluesCount, language);
   const formattedWrong = localizeDigits(normalizedStats.wrongAttempts, language);
+  const formattedHints = localizeDigits(normalizedStats.totalHintsUsed, language);
 
   const dossierBorderClass = isDenial ? 'border-[#B85858]/28' : 'border-[#E5B878]/25';
   const dossierAccentClass = isDenial ? 'text-[#D48A8A]' : 'text-[#DFB97E]';
@@ -446,7 +531,7 @@ export const EndingOverlay: React.FC<EndingOverlayProps> = ({
       {/* Unboxed Tabular Run Metrics Strip */}
       <div className="mt-3.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-[#A8A092]">
         <span className="tabular-nums">
-          {isFa ? 'مدت زمان کاوش:' : 'Completion Time:'}{' '}
+          {isFa ? 'مدت زمان کل کاوش:' : 'Total Playtime:'}{' '}
           <span className="font-mono font-medium text-[#E5DDD0]">{formattedDuration}</span>
         </span>
         <span aria-hidden="true" className="text-[#565D6A]">
@@ -462,6 +547,13 @@ export const EndingOverlay: React.FC<EndingOverlayProps> = ({
         <span className="tabular-nums">
           {isFa ? 'تلاش‌های نادرست:' : 'False Leads:'}{' '}
           <span className="font-mono font-medium text-[#E5DDD0]">{formattedWrong}</span>
+        </span>
+        <span aria-hidden="true" className="text-[#565D6A]">
+          ·
+        </span>
+        <span className="tabular-nums">
+          {isFa ? 'راهنمایی‌های استفاده‌شده:' : 'Hints Used:'}{' '}
+          <span className="font-mono font-medium text-[#E5DDD0]">{formattedHints}</span>
         </span>
       </div>
 
@@ -509,6 +601,83 @@ export const EndingOverlay: React.FC<EndingOverlayProps> = ({
           </div>
         </div>
       )}
+
+      {/* Case Commendations / Vintage Ink Achievement Stamps */}
+      <div className={`mt-6 border-t pt-5 ${isDenial ? 'border-[#B85858]/22' : 'border-[#E5B878]/20'} [@media(max-height:520px)]:mt-3.5 [@media(max-height:520px)]:pt-3`}>
+        <div className="mb-3.5 flex items-center justify-between gap-3">
+          <div className={`text-xs font-semibold tracking-wide ${dossierAccentClass}`}>
+            {COPY[language].endingStamps.sectionTitle}
+          </div>
+          <div className="font-mono text-[11px] tabular-nums text-[#A8A092]">
+            {localizeDigits(earnedStampsCount, language)} / {localizeDigits(achievementStamps.length, language)}{' '}
+            <span className="text-[#857E72]">
+              {COPY[language].endingStamps.awardedCountLabel}
+            </span>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 [@media(max-height:520px)]:grid-cols-2 [@media(max-height:520px)]:gap-2">
+          {achievementStamps.map((stamp) => {
+            const Icon = stamp.icon;
+            const earnedBorder = isDenial
+              ? 'border-[#C86B6B]/60 bg-[#140B0D]/80 ring-1 ring-inset ring-[#C86B6B]/25'
+              : 'border-[#E5B878]/55 bg-[#12100B]/80 ring-1 ring-inset ring-[#E5B878]/25';
+            const earnedBadge = isDenial
+              ? 'border-[#C86B6B]/65 text-[#E8A4A4]'
+              : 'border-[#E5B878]/65 text-[#F1C986]';
+
+            return (
+              <div
+                key={stamp.id}
+                style={stamp.earned ? { transform: `rotate(${stamp.tilt})` } : undefined}
+                className={`relative flex items-start gap-3 border p-3 transition-opacity [@media(max-height:520px)]:p-2 ${
+                  stamp.earned
+                    ? earnedBorder
+                    : 'border-[#E2D6C2]/10 bg-[#05070B]/60 opacity-45'
+                }`}
+              >
+                <div
+                  className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center border ${
+                    stamp.earned
+                      ? isDenial
+                        ? 'border-[#C86B6B]/55 bg-[#2A1316]/65 text-[#E59E9E]'
+                        : 'border-[#E5B878]/55 bg-[#251D11]/65 text-[#E8BC75]'
+                      : 'border-[#E2D6C2]/15 bg-black/40 text-[#767D88]'
+                  }`}
+                >
+                  <Icon className="h-4 w-4" />
+                </div>
+
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center justify-between gap-1.5">
+                    <span
+                      className={`text-xs font-semibold ${
+                        stamp.earned ? 'text-[#F3ECE0]' : 'text-[#969188]'
+                      }`}
+                    >
+                      {stamp.title}
+                    </span>
+                    <span
+                      className={`border px-1.5 py-0.5 text-[10px] font-medium tracking-wide uppercase ${
+                        stamp.earned
+                          ? earnedBadge
+                          : 'border-[#E2D6C2]/15 text-[#757982]'
+                      }`}
+                    >
+                      {stamp.earned
+                        ? COPY[language].endingStamps.stampedBadge
+                        : COPY[language].endingStamps.notEarnedBadge}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-[11px] leading-relaxed text-[#AFA799]">
+                    {stamp.desc}
+                  </p>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
     </section>
   );
 
@@ -600,7 +769,7 @@ export const EndingOverlay: React.FC<EndingOverlayProps> = ({
             paddingLeft: 'max(1rem, env(safe-area-inset-left, 0px))',
             paddingRight: 'max(1rem, env(safe-area-inset-right, 0px))',
           }}
-          className={`pointer-events-auto fixed inset-0 z-50 h-[100dvh] overflow-y-auto bg-[#020305] transition-opacity duration-[900ms] ease-out ${
+          className={`noir-scrollbar pointer-events-auto fixed inset-0 z-50 h-[100dvh] overflow-y-auto bg-[#020305] transition-opacity duration-[900ms] ease-out ${
             epilogueFadingOut ? 'opacity-0' : 'opacity-100'
           }`}
         >

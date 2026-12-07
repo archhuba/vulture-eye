@@ -1,6 +1,6 @@
 /**
  * voiceDialogueManager.ts
- * Production Web Audio API dialogue sequencer with all 27 script cues,
+ * Production Web Audio API dialogue sequencer with all 31 script cues,
  * FA / EN / SDH subtitle sync, acoustic filters ('normal' | 'mind_echo' | 'behind_door' | 'whisper'),
  * 404 & unknown-cue reading-speed fallback, and progression locking.
  */
@@ -30,9 +30,11 @@ export type VoiceCueId =
   | 'mom_act4_police_whisper'
   | 'mom_act4_look_mirror'
   | 'mom_ending1_awakening'
-  // Police Officer (2 cues)
+  // Police Officer (4 cues)
   | 'officer_act3_door_knock'
   | 'officer_act4_whisper'
+  | 'officer_scream_question'
+  | 'officer_oldman_question'
   // Old Man (6 cues)
   | 'old_man_bed_creak'
   | 'old_man_chess_intro'
@@ -40,7 +42,7 @@ export type VoiceCueId =
   | 'old_man_chess_lose_2'
   | 'old_man_chess_lose_3'
   | 'old_man_checkmate_death'
-  // Narrator (13 cues)
+  // Narrator (15 cues)
   | 'narrator_act1_intro'
   | 'narrator_act1_livingroom'
   | 'narrator_act1_kitchen_loop'
@@ -50,7 +52,9 @@ export type VoiceCueId =
   | 'narrator_act2_checkmate'
   | 'narrator_act3_hide_body'
   | 'narrator_act3_4am'
-  | 'narrator_act4_welcome'
+  | 'narrator_scream_reply'
+  | 'narrator_oldman_reply'
+  | 'narrator_invite_in'
   | 'narrator_act4_madness_peak'
   | 'narrator_ending1_confession'
   | 'narrator_ending2_denial';
@@ -147,13 +151,12 @@ export const VOICE_MANIFEST: Record<VoiceCueId, VoiceManifestEntry> = {
   mom_act4_look_mirror: {
     ...defCue(
       'mom', 'mom_act4_look_mirror', 'normal',
-      '«پسرم به آینه نگاه کن... کسی اینجا نیست، تو فقط خودت اینجایی.»',
-      "Son, look in the mirror... nobody is here, it's only you.",
-      '[صدای بلندتر و مهربان مادر] پسرم به آینه نگاه کن... کسی اینجا نیست.'
+      '«پسرم، به آینه نگاه کن. عزیزم، تو فقط خودت اینجایی.»',
+      "My son, look in the mirror. Sweetheart, you're the only one here.",
+      '[صدای بلندتر و مهربان مادر] پسرم، به آینه نگاه کن. عزیزم، تو فقط خودت اینجایی.'
     ),
-    src: '',
+    src: '/audio/voice/mom/mom_mirror_look.mp3',
     forceSubtitle: true,
-    fallbackDurationMs: 5000,
   },
   mom_ending1_awakening: defCue(
     'mom', 'mom_ending1_awakening', 'normal',
@@ -162,7 +165,7 @@ export const VOICE_MANIFEST: Record<VoiceCueId, VoiceManifestEntry> = {
     '[صدای آرامش‌بخش مادر هم‌زمان با قطع شدن باران] تموم شد پسرم... کابوس تموم شد.'
   ),
 
-  // 2. Police Officer Cues (2)
+  // 2. Police Officer Cues (4)
   officer_act3_door_knock: defCue(
     'officer', 'officer_act3_door_knock', 'behind_door',
     '«هی، درو باز کن! همسایه‌ها صدای فریاد و شکستن شیشه شنیدن... مطمئنی حالت خوبه؟»',
@@ -174,6 +177,18 @@ export const VOICE_MANIFEST: Record<VoiceCueId, VoiceManifestEntry> = {
     '«خانم، اینجا هیچ پیرمردی زندگی نمی‌کنه... تموم وسایل این اتاق سال‌هاست که عتیقه شده. اینم زده آینه رو شکونده و دستش با شیشه بریده.»',
     "Ma'am, no old man lives here... everything in this room has been untouched for years. And he shattered the mirror and cut his hand on the glass.",
     '[پچ‌پچ آهسته و جدی مأمور پلیس] خانم، اینجا هیچ پیرمردی زندگی نمی‌کنه...'
+  ),
+  officer_scream_question: defCue(
+    'officer', 'officer_scream_question', 'normal',
+    '«این صدا فریاد مال چیه؟»',
+    'Where did that scream come from?',
+    '[صدای جدی و پرسشگر مأمور پلیس در آستانه در] این صدا فریاد مال چیه؟'
+  ),
+  officer_oldman_question: defCue(
+    'officer', 'officer_oldman_question', 'normal',
+    '«خب اون پیرمرده کوش؟»',
+    'Well, where is that old man?',
+    '[صدای کنجکاو و جدی مأمور پلیس] خب اون پیرمرده کوش؟'
   ),
 
   // 3. Old Man Cues (6)
@@ -214,7 +229,7 @@ export const VOICE_MANIFEST: Record<VoiceCueId, VoiceManifestEntry> = {
     '[نفس‌های بریده‌بریده و قطع ناگهانی خس‌خس پیرمرد] تموم شد... بالاخره مات شدم...'
   ),
 
-  // 4. Narrator Cues (13)
+  // 4. Narrator Cues (15)
   narrator_act1_intro: defCue(
     'narrator', 'narrator_act1_intro', 'normal',
     '«عصبی‌ام... خیلی عصبی. همیشه همین‌طوری بودما... اما چرا می‌گی دیوونه‌ام؟ اصلاً این بیماری هم حواسمو تیزتر کرده... همه‌چیو تو آسمون و زمین دارم می‌شنوم... گوش کن ببین چقدر آروم و منطقی واست تعریف می‌کنم.»',
@@ -269,12 +284,27 @@ export const VOICE_MANIFEST: Record<VoiceCueId, VoiceManifestEntry> = {
     'Ding dong... four in the morning. The neighbors heard screaming and called it in. What does it matter? I am completely calm... nothing to hide.',
     '[لبخند و لحن مطمئن راوی] ساعت ۴ صبح... من که آرومِ آرومم.'
   ),
-  narrator_act4_welcome: defCue(
-    'narrator', 'narrator_act4_welcome', 'normal',
-    '«بفرمایید داخل... صدای فریاد؟ اوه آره آره، ببخشید صدای فریاد خود من توی خواب بود، کابوس دیده بودم. پیرمرد؟ آها اون امروز صبح رفت ییلاق! بفرمایید داخل همه‌جای خونه رو بگردید.»',
-    'Please come in... screaming? Oh yes, forgive me, that was my own scream in my sleep, I had a nightmare. The old man? Oh, he left for the countryside this morning! Come in and search the whole house.',
-    '[لحن بسیار مودب، گرم و خونسرد راوی] بفرمایید داخل... اون امروز صبح رفت ییلاق!'
+  narrator_scream_reply: defCue(
+    'narrator', 'narrator_scream_reply', 'normal',
+    '«صدای فریاد؟... اوه آره آره ببخشید صدای فریاد خود من توی خواب بود. می‌دونید کابوس دیده بودم.»',
+    'A scream?... Oh, yeah, yeah, sorry, that was my own scream in my sleep. You know, I was having a nightmare.',
+    '[پاسخ مودبانه و ظاهراً آرام راوی] صدای فریاد؟... اوه آره آره ببخشید صدای فریاد خود من توی خواب بود.'
   ),
+  narrator_oldman_reply: defCue(
+    'narrator', 'narrator_oldman_reply', 'normal',
+    '«پیرمرد؟ آها اون امروز صبح رفت ییلاق.»',
+    'The old man? Oh, he went up to the countryside cabin this morning.',
+    '[پاسخ سریع و مطمئن راوی] پیرمرد؟ آها اون امروز صبح رفت ییلاق.'
+  ),
+  narrator_invite_in: {
+    ...defCue(
+      'narrator', 'narrator_invite_in', 'normal',
+      '«بفرمایید داخل. همه جای خونه رو بگردید. باز در خدمتم.»',
+      "Please come inside. Search the entire house. I'm at your service.",
+      '[لحن گرم و مهمان‌نواز راوی] بفرمایید داخل. همه جای خونه رو بگردید. باز در خدمتم.'
+    ),
+    src: '/audio/voice/narrator/narrator_invite_in_short.mp3',
+  },
   narrator_act4_madness_peak: defCue(
     'narrator', 'narrator_act4_madness_peak', 'mind_echo',
     '«چرا نمی‌رن پس؟ چرا پچ‌پچ می‌کنن؟ دارن لبخند می‌زنن... حتماً شنیدن دارن مسخره‌ام می‌کنن! خدایا این صدای لعنتی چیه تو سرم چرا قطع نمی‌شه؟ بلندتر... بلندتر... دیگه طاقت ندارم!»',
@@ -308,7 +338,7 @@ let voiceSessionToken = 0;
 
 const bufferCache = new Map<string, AudioBuffer>();
 const largeVoiceSrcs = new Set<string>();
-const failedVoiceSrcs = new Set<string>(['/audio/voice/mom/mom_act4_look_mirror.mp3']);
+const failedVoiceSrcs = new Set<string>();
 const pendingVoiceLoads = new Map<string, Promise<AudioBuffer | null>>();
 let activeCancelFn: (() => void) | null = null;
 let activePauseFn: (() => void) | null = null;

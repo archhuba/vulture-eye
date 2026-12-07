@@ -22,6 +22,7 @@ import type {
   Inspect3DItemId,
   Language,
   LanternMode,
+  PreGameOptions,
   ShadowQuality,
 } from './game/types';
 
@@ -146,6 +147,9 @@ const INITIAL_HUD: HudSnapshot = {
   jigsawSelectedPiece: null,
   hollowBookCollected: false,
   isCrouching: false,
+  isFocusZoomed: false,
+  inspectZoom: 1,
+  caseObjective: 'living_room',
   boxUnlocked: false,
   lanternAssembled: false,
   hoveredProp: null,
@@ -163,6 +167,11 @@ const INITIAL_HUD: HudSnapshot = {
     cluesCount: 0,
     puzzlesSolvedCount: 0,
     wrongAttempts: 0,
+    totalHintsUsed: 0,
+    hintsEnabled: true,
+    heartConditionMode: false,
+    studyAllDocumentsCollected: false,
+    chessSolved: false,
   },
   graphicsApplyProgress: null,
   lowFpsNotice: false,
@@ -183,6 +192,10 @@ export default function App() {
   const [hasEnteredHouse, setHasEnteredHouse] = useState<boolean>(false);
   const [engineGeneration, setEngineGeneration] = useState<number>(0);
   const autoStartLoopRef = useRef<boolean>(false);
+  const preGameOptionsRef = useRef<PreGameOptions>({
+    hintsEnabled: true,
+    heartConditionMode: false,
+  });
 
   useEffect(() => {
     document.documentElement.lang = settingsRef.current.language;
@@ -209,6 +222,7 @@ export default function App() {
         engineRef.current = engine;
         engine.setOrientationBlocked(isMobilePortraitBlocked());
         if (shouldAutoStartLoop) {
+          engine.setRunAccessibilityOptions(preGameOptionsRef.current);
           void (async () => {
             await engine?.unlockAudio();
             if (!cancelled) {
@@ -313,10 +327,12 @@ export default function App() {
   );
 
   const handleStartDive = useCallback(
-    (menuSettings: SettingsState) => {
+    (menuSettings: SettingsState, preGameOptions: PreGameOptions) => {
       requestMobileFullscreen();
       tryLockLandscapeOrientation();
+      preGameOptionsRef.current = preGameOptions;
       const next = mergeMenuSettings(menuSettings);
+      engineRef.current?.setRunAccessibilityOptions(preGameOptions);
       engineRef.current?.updateSettings(next);
       void engineRef.current?.startDive();
     },
@@ -327,6 +343,10 @@ export default function App() {
     (menuSettings: SettingsState, save: CheckpointSaveData) => {
       requestMobileFullscreen();
       tryLockLandscapeOrientation();
+      preGameOptionsRef.current = {
+        hintsEnabled: save.hintsEnabled,
+        heartConditionMode: save.heartConditionMode,
+      };
       const next = mergeMenuSettings(menuSettings);
       engineRef.current?.updateSettings(next);
       void engineRef.current?.continueFromCheckpoint(save);
@@ -433,6 +453,10 @@ export default function App() {
     engineRef.current?.rotateInspection3D(dx, dy);
   }, []);
 
+  const handleZoomInspection = useCallback((delta: number) => {
+    engineRef.current?.zoomInspection3D(delta);
+  }, []);
+
   const handleCycleLantern = useCallback(() => {
     engineRef.current?.cycleLanternMode();
   }, []);
@@ -477,8 +501,16 @@ export default function App() {
     engineRef.current?.toggleCrouch();
   }, []);
 
+  const handleToggleFocusZoom = useCallback(() => {
+    engineRef.current?.toggleTouchFocusZoom();
+  }, []);
+
   const handleSelectEndingChoice = useCallback((choice: 'awakening' | 'denial') => {
     engineRef.current?.selectEndingChoice(choice);
+  }, []);
+
+  const handleRequestHint = useCallback(() => {
+    engineRef.current?.requestPuzzleHint();
   }, []);
 
   const handleReturnToMainMenu = useCallback(() => {
@@ -577,6 +609,7 @@ export default function App() {
           onOpenCrimsonBook={handleOpenCrimsonBook}
           onCloseInspection={handleCloseInspection}
           onRotateInspection={handleRotateInspection}
+          onZoomInspection={handleZoomInspection}
           onCycleLantern={handleCycleLantern}
           onSelectLanternMode={handleSelectLanternMode}
           onInspect={handleInspect}
@@ -589,7 +622,9 @@ export default function App() {
           onRotateJigsawPiece={handleRotateJigsawPiece}
           onCloseJigsaw={handleCloseJigsaw}
           onToggleCrouch={handleToggleCrouch}
+          onToggleFocusZoom={handleToggleFocusZoom}
           onSelectEndingChoice={handleSelectEndingChoice}
+          onRequestHint={handleRequestHint}
           onReturnToMainMenu={handleReturnToMainMenu}
           onRestartEternalLoop={handleRestartEternalLoop}
         />

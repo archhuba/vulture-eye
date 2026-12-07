@@ -539,7 +539,15 @@ export function createOfficerCharacter(options: OfficerOptions = {}): OfficerCon
       openAmt = gate * Math.min(1, syl * 0.95);
       hdX += Math.sin(animT * 4.2) * 0.04;
       hdZ += Math.sin(animT * 2.8) * 0.028;
-      if (state === 'seated' || state === 'idle') {
+      if (state === 'idle') {
+        spX += 0.024 + Math.sin(animT * 2.2) * 0.012;
+        hdY = hdY * 0.35 + Math.sin(animT * 2.4) * 0.04;
+        rShX -= 0.24 + Math.sin(animT * 3.6) * 0.08;
+        rShZ -= 0.04;
+        rElX -= 0.32 + Math.cos(animT * 4.4) * 0.12;
+        lShX -= 0.07 + Math.sin(animT * 2.6) * 0.03;
+        lElX -= 0.14 + Math.sin(animT * 3.1) * 0.05;
+      } else if (state === 'seated') {
         rShX -= 0.22 + Math.sin(animT * 3.6) * 0.08;
         rElX -= 0.28 + Math.cos(animT * 4.4) * 0.12;
       }

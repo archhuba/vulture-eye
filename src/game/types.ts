@@ -71,6 +71,21 @@ export type Inspect3DItemId =
   | 'morse_code_guide'
   | (string & {});
 
+export type HintPuzzleId =
+  | 'living_room_box'
+  | 'living_room_paintings'
+  | 'study_library'
+  | 'kitchen_radio_clock'
+  | 'oldman_chess'
+  | 'oldman_floorboard';
+
+export interface ActiveHintStatus {
+  puzzleId: HintPuzzleId | null;
+  currentLevel: number;
+  maxLevel: number;
+  canAdvance: boolean;
+}
+
 export interface InventoryItem {
   id: Inspect3DItemId;
   nameFa: string;
@@ -78,6 +93,7 @@ export interface InventoryItem {
   descFa: string;
   descEn: string;
   collected: boolean;
+  isHintPaper?: boolean;
 }
 
 export type ResolvedGraphicsQuality = 'potato' | 'low' | 'medium' | 'high';
@@ -131,11 +147,29 @@ export interface ActiveInspection3D {
   bookOpen?: boolean;
 }
 
+export type CaseObjectiveKey =
+  | 'living_room'
+  | 'hallway'
+  | 'study'
+  | 'kitchen'
+  | 'stairwell'
+  | 'attic';
+
 export interface EndingRunStats {
   playTimeSeconds: number;
   cluesCount: number;
   puzzlesSolvedCount: number;
   wrongAttempts: number;
+  totalHintsUsed: number;
+  hintsEnabled?: boolean;
+  heartConditionMode?: boolean;
+  studyAllDocumentsCollected?: boolean;
+  chessSolved?: boolean;
+}
+
+export interface PreGameOptions {
+  hintsEnabled: boolean;
+  heartConditionMode: boolean;
 }
 
 export interface HudSnapshot {
@@ -161,6 +195,9 @@ export interface HudSnapshot {
   jigsawSelectedPiece: number | null;
   hollowBookCollected: boolean;
   isCrouching: boolean;
+  isFocusZoomed?: boolean;
+  inspectZoom?: number;
+  caseObjective?: CaseObjectiveKey;
   boxUnlocked: boolean;
   lanternAssembled: boolean;
   hoveredProp: HoveredPropInfo | null;
@@ -169,6 +206,10 @@ export interface HudSnapshot {
   webglError: string | null;
   inventory: InventoryItem[];
   inventoryOpen: boolean;
+  autoSelectInventoryItemId?: Inspect3DItemId | null;
+  activeHintStatus?: ActiveHintStatus;
+  hintsEnabled?: boolean;
+  heartConditionMode?: boolean;
   activeInspection: ActiveInspection3D | null;
   endingFade: number;
   endingChoiceVisible: boolean;

@@ -1,7 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { X } from 'lucide-react';
+import { X, ZoomIn, ZoomOut } from 'lucide-react';
 import { formatKeyHint, useKeybinds } from '../game/core/keybinds';
+import { parseHintItemId } from '../game/core/hintSystem';
+import { COPY } from '../game/localization';
+import { ChildDrawingHintPaper, ChildDrawingThumbnail } from './ChildDrawingHintPaper';
 import type {
+  HintPuzzleId,
   HudSnapshot,
   Inspect3DItemId,
   InventoryItem,
@@ -269,8 +273,14 @@ export const InventoryNotebookOverlay: React.FC<InventoryNotebookOverlayProps> =
   );
 
   const [selectedId, setSelectedId] = useState<Inspect3DItemId | null>(
-    () => collectedItems[0]?.id ?? null,
+    () => hud.autoSelectInventoryItemId ?? collectedItems[0]?.id ?? null,
   );
+  const [zoomedHint, setZoomedHint] = useState<{
+    puzzleId: HintPuzzleId;
+    level: number;
+  } | null>(null);
+  const [zoomedDocItem, setZoomedDocItem] = useState<InventoryItem | null>(null);
+  const [docTextLarge, setDocTextLarge] = useState<boolean>(false);
 
   // Keep a valid item selected whenever items are collected or dropped
   const selectedItem: InventoryItem | null = useMemo(() => {
@@ -278,16 +288,49 @@ export const InventoryNotebookOverlay: React.FC<InventoryNotebookOverlayProps> =
     return collectedItems.find((item) => item.id === selectedId) ?? collectedItems[0];
   }, [collectedItems, selectedId]);
 
+  const selectedHint = useMemo(
+    () => (selectedItem ? parseHintItemId(selectedItem.id) : null),
+    [selectedItem],
+  );
+  const isSelectedHintPaper = Boolean(selectedItem?.isHintPaper || selectedHint);
+
   useEffect(() => {
-    if (!hud.inventoryOpen) return;
+    if (!hud.inventoryOpen) {
+      setZoomedHint(null);
+      setZoomedDocItem(null);
+      setDocTextLarge(false);
+      return;
+    }
+    if (
+      hud.autoSelectInventoryItemId &&
+      collectedItems.some((item) => item.id === hud.autoSelectInventoryItemId)
+    ) {
+      setSelectedId(hud.autoSelectInventoryItemId);
+      return;
+    }
     if (!selectedId || !collectedItems.some((item) => item.id === selectedId)) {
       setSelectedId(collectedItems[0]?.id ?? null);
     }
-  }, [hud.inventoryOpen, collectedItems, selectedId]);
+  }, [hud.inventoryOpen, hud.autoSelectInventoryItemId, collectedItems, selectedId]);
 
-  // Press G to drop/dispose currently selected item onto the floor
+  // Close zoomed hint or document modal on Escape before letting notebook close
   useEffect(() => {
-    if (!hud.inventoryOpen || !selectedItem) return;
+    if (!zoomedHint && !zoomedDocItem) return;
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.code === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        setZoomedHint(null);
+        setZoomedDocItem(null);
+      }
+    };
+    window.addEventListener('keydown', handleEsc, true);
+    return () => window.removeEventListener('keydown', handleEsc, true);
+  }, [zoomedHint, zoomedDocItem]);
+
+  // Press G to drop/dispose currently selected item onto the floor (disabled for hint sketches)
+  useEffect(() => {
+    if (!hud.inventoryOpen || !selectedItem || isSelectedHintPaper) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.code === 'KeyG' && !e.repeat) {
         e.preventDefault();
@@ -297,7 +340,7 @@ export const InventoryNotebookOverlay: React.FC<InventoryNotebookOverlayProps> =
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [hud.inventoryOpen, selectedItem, onDropItem]);
+  }, [hud.inventoryOpen, selectedItem, isSelectedHintPaper, onDropItem]);
 
   const getItemTitle = (item: InventoryItem) => (isFa ? item.nameFa : item.nameEn);
 
@@ -325,10 +368,33 @@ export const InventoryNotebookOverlay: React.FC<InventoryNotebookOverlayProps> =
       {/* Aged Hardcover Leather Dossier & Open Two-Page Spread (Physical Left = Polaroids, Physical Right = Details) */}
       <div
         dir="ltr"
-        className={`relative flex max-h-[88dvh] w-full max-w-[92vw] flex-col rounded-[6px] border border-[#3E2F23] bg-[#211812] p-2.5 shadow-[0_28px_70px_rgba(0,0,0,0.88)] sm:max-w-5xl sm:p-4 [@media(max-height:520px)]:max-h-[90dvh] [@media(max-height:520px)]:p-1.5 ${
+        className={`relative flex h-[min(88dvh,670px)] w-full max-w-[92vw] flex-col rounded-[6px] border border-[#3E2F23] bg-[#211812] p-2.5 shadow-[0_28px_70px_rgba(0,0,0,0.88)] sm:max-w-5xl sm:p-4 [@media(max-height:520px)]:h-[90dvh] [@media(max-height:520px)]:p-1.5 ${
           isFa ? 'font-persian' : 'font-ui-en'
         }`}
       >
+        <style>{`
+          .notebook-parchment-scroll {
+            scrollbar-width: thin;
+            scrollbar-color: rgba(114, 84, 54, 0.62) rgba(90, 67, 46, 0.12);
+          }
+          .notebook-parchment-scroll::-webkit-scrollbar {
+            width: 7px;
+            height: 7px;
+          }
+          .notebook-parchment-scroll::-webkit-scrollbar-track {
+            background: rgba(90, 67, 46, 0.11);
+            border: 1px solid rgba(90, 67, 46, 0.16);
+            border-radius: 2px;
+          }
+          .notebook-parchment-scroll::-webkit-scrollbar-thumb {
+            background: linear-gradient(180deg, rgba(132, 98, 63, 0.62) 0%, rgba(102, 74, 46, 0.72) 100%);
+            border: 1px solid rgba(68, 48, 29, 0.4);
+            border-radius: 2px;
+          }
+          .notebook-parchment-scroll::-webkit-scrollbar-thumb:hover {
+            background: rgba(92, 65, 39, 0.85);
+          }
+        `}</style>
         {/* Brass Corner Clasps */}
         <span
           aria-hidden="true"
@@ -347,7 +413,7 @@ export const InventoryNotebookOverlay: React.FC<InventoryNotebookOverlayProps> =
           className="pointer-events-none absolute bottom-1.5 right-1.5 h-3.5 w-3.5 border-b-2 border-r-2 border-[#9B7B47]/65"
         />
 
-        <div className="relative grid min-h-[470px] max-h-[82dvh] flex-1 grid-cols-1 overflow-hidden rounded-[3px] border border-[#5B4532] shadow-inner md:grid-cols-2 [@media(max-height:520px)]:min-h-0 [@media(max-height:520px)]:max-h-[85dvh] [@media(max-height:520px)]:grid-cols-2">
+        <div className="relative grid h-full min-h-0 flex-1 grid-cols-1 grid-rows-[minmax(0,1fr)_minmax(0,1fr)] overflow-hidden rounded-[3px] border border-[#5B4532] shadow-inner md:grid-cols-2 md:grid-rows-[minmax(0,1fr)] [@media(max-height:520px)]:grid-cols-2 [@media(max-height:520px)]:grid-rows-[minmax(0,1fr)]">
           {/* Center Spine Shadow & Stitched Binding */}
           <div
             aria-hidden="true"
@@ -396,7 +462,7 @@ export const InventoryNotebookOverlay: React.FC<InventoryNotebookOverlayProps> =
             </div>
 
             {/* Polaroid Grid */}
-            <div className="relative z-10 mt-4 min-h-0 flex-1 overflow-y-auto px-1 py-2 [@media(max-height:520px)]:mt-2 [@media(max-height:520px)]:py-1">
+            <div className="notebook-parchment-scroll relative z-10 mt-3 min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pt-3.5 pb-6 [@media(max-height:520px)]:mt-1.5 [@media(max-height:520px)]:px-1.5 [@media(max-height:520px)]:pt-2 [@media(max-height:520px)]:pb-4">
               {collectedItems.length === 0 ? (
                 <div className="flex h-full min-h-[220px] items-center justify-center text-center text-sm text-[#5B4736] [@media(max-height:520px)]:min-h-[120px]">
                   {isFa
@@ -411,6 +477,7 @@ export const InventoryNotebookOverlay: React.FC<InventoryNotebookOverlayProps> =
                     const showPaperclip = idx % 2 === 0;
                     const isLedger = item.id === 'archive_ledger';
                     const ledgerCount = isLedger ? `${11 + hud.studyScrapsCollected}/14` : null;
+                    const parsedHint = parseHintItemId(item.id);
 
                     return (
                       <button
@@ -451,16 +518,31 @@ export const InventoryNotebookOverlay: React.FC<InventoryNotebookOverlayProps> =
                           </svg>
                         )}
 
-                        {/* Polaroid Ink Sketch Window */}
-                        <div className="relative flex aspect-square w-full items-center justify-center overflow-hidden border border-[#C5B293] bg-[#E8DAC0] p-2 [@media(max-height:520px)]:p-1">
-                          <div
-                            aria-hidden="true"
-                            className="pointer-events-none absolute inset-0"
-                            style={{
-                              boxShadow: 'inset 0 0 16px rgba(42,28,14,0.2)',
-                            }}
-                          />
-                          {renderInkSketch(item.id)}
+                        {/* Polaroid Ink Sketch or Child-Drawn Crayon Thumbnail */}
+                        <div
+                          className={`relative flex aspect-square w-full items-center justify-center overflow-hidden border border-[#C5B293] ${
+                            parsedHint
+                              ? 'bg-[#F3E9D2] p-0'
+                              : 'bg-[#E8DAC0] p-2 [@media(max-height:520px)]:p-1'
+                          }`}
+                        >
+                          {!parsedHint && (
+                            <div
+                              aria-hidden="true"
+                              className="pointer-events-none absolute inset-0"
+                              style={{
+                                boxShadow: 'inset 0 0 16px rgba(42,28,14,0.2)',
+                              }}
+                            />
+                          )}
+                          {parsedHint ? (
+                            <ChildDrawingThumbnail
+                              puzzleId={parsedHint.puzzleId}
+                              level={parsedHint.level}
+                            />
+                          ) : (
+                            renderInkSketch(item.id)
+                          )}
                         </div>
 
                         {/* Handwritten-style Label */}
@@ -519,12 +601,61 @@ export const InventoryNotebookOverlay: React.FC<InventoryNotebookOverlayProps> =
             </div>
 
             {/* Selected Item Details — on short landscape (max-height: 520px), switches to a compact 2-column horizontal card (Polaroid sketch on one side, title + description + actions on the other) */}
-            {selectedItem ? (
+            {selectedItem && selectedHint ? (
+              <div className="relative z-10 my-3 flex min-h-0 flex-1 flex-col justify-between gap-3 overflow-hidden [@media(max-height:520px)]:my-1.5 [@media(max-height:520px)]:gap-2">
+                <div className="notebook-parchment-scroll flex min-h-0 flex-1 flex-col overflow-y-auto px-0.5 py-1">
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => setZoomedHint(selectedHint)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setZoomedHint(selectedHint);
+                      }
+                    }}
+                    aria-label={COPY[lang].hints.zoomButtonLabel}
+                    className="cursor-zoom-in transition-transform duration-150 hover:scale-[1.01] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#6D281C]"
+                  >
+                    <ChildDrawingHintPaper
+                      puzzleId={selectedHint.puzzleId}
+                      level={selectedHint.level}
+                      language={lang}
+                      compact
+                    />
+                  </div>
+                </div>
+
+                {/* Bottom Action Bar for Child-Drawn Hint Paper (Zoom only, non-droppable) */}
+                <div
+                  dir={isFa ? 'rtl' : 'ltr'}
+                  className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-[#5A432E]/25 pt-3 [@media(max-height:520px)]:pt-2"
+                >
+                  <button
+                    type="button"
+                    onClick={() => setZoomedHint(selectedHint)}
+                    className="inline-flex min-h-[40px] cursor-pointer items-center gap-2 whitespace-nowrap rounded-sm border-2 border-[#231912] bg-[#231912] px-5 py-2 text-sm font-semibold text-[#F4ECD9] shadow-[2px_3px_0_rgba(35,25,18,0.22)] transition-transform duration-150 hover:-translate-y-0.5 hover:bg-[#36271C] active:translate-y-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#231912] [@media(max-height:520px)]:min-h-[30px] [@media(max-height:520px)]:px-3.5 [@media(max-height:520px)]:py-1 [@media(max-height:520px)]:text-xs"
+                  >
+                    <ZoomIn className="h-4 w-4 shrink-0" />
+                    <span>{COPY[lang].hints.zoomButtonLabel}</span>
+                  </button>
+                  <span className="text-[11px] text-[#6A523D]">
+                    {COPY[lang].hints.paperBadge}
+                  </span>
+                </div>
+              </div>
+            ) : selectedItem ? (
               <div className="relative z-10 my-4 flex min-h-0 flex-1 flex-col justify-between gap-5 overflow-hidden [@media(max-height:520px)]:my-2 [@media(max-height:520px)]:gap-2.5">
-                <div className="flex min-h-0 flex-1 flex-col overflow-y-auto [@media(max-height:520px)]:flex-row [@media(max-height:520px)]:items-start [@media(max-height:520px)]:gap-3.5 [@media(max-height:520px)]:overflow-hidden">
+                <div className="notebook-parchment-scroll flex min-h-0 flex-1 flex-col overflow-y-auto [@media(max-height:520px)]:flex-row [@media(max-height:520px)]:items-start [@media(max-height:520px)]:gap-3.5 [@media(max-height:520px)]:overflow-hidden">
                   {/* Polaroid Specimen Preview + Desktop Title Row */}
                   <div className="flex flex-col gap-4 sm:flex-row sm:items-start [@media(max-height:520px)]:shrink-0">
-                    <div className="relative w-28 shrink-0 -rotate-2 border border-[#AD9675] bg-[#F5EDD9] p-2 shadow-[0_5px_14px_rgba(32,19,9,0.22)] [@media(max-height:520px)]:w-20 [@media(max-height:520px)]:p-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setZoomedDocItem(selectedItem)}
+                      aria-label={COPY[lang].zoom.docZoomOpen}
+                      title={COPY[lang].zoom.docZoomOpen}
+                      className="group relative w-28 shrink-0 -rotate-2 cursor-zoom-in border border-[#AD9675] bg-[#F5EDD9] p-2 text-start shadow-[0_5px_14px_rgba(32,19,9,0.22)] transition-transform duration-150 hover:scale-[1.03] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#6D281C] [@media(max-height:520px)]:w-20 [@media(max-height:520px)]:p-1.5"
+                    >
                       <span
                         aria-hidden="true"
                         className="pointer-events-none absolute -top-2 left-1/2 h-3 w-9 -translate-x-1/2 rotate-2 border border-[#C8B282]/50 bg-[#E6D2A2]/75"
@@ -532,7 +663,13 @@ export const InventoryNotebookOverlay: React.FC<InventoryNotebookOverlayProps> =
                       <div className="aspect-square w-full border border-[#C5B293] bg-[#E8DAC0] p-1.5 [@media(max-height:520px)]:p-1">
                         {renderInkSketch(selectedItem.id)}
                       </div>
-                    </div>
+                      <span
+                        aria-hidden="true"
+                        className="absolute right-1.5 bottom-1.5 flex h-5 w-5 items-center justify-center border border-[#5A432E]/40 bg-[#F5EDD9]/90 text-[#3C2B1E] opacity-80 transition-opacity group-hover:opacity-100"
+                      >
+                        <ZoomIn className="h-3 w-3" />
+                      </span>
+                    </button>
 
                     <div className="flex-1 pt-1 [@media(max-height:520px)]:hidden">
                       <h3 className="text-xl leading-snug font-bold text-[#1E150F]">
@@ -561,7 +698,7 @@ export const InventoryNotebookOverlay: React.FC<InventoryNotebookOverlayProps> =
                   </div>
 
                   {/* Right column on short landscape (Title + Scrollable Description), normal stacked description on desktop */}
-                  <div className="min-h-0 flex-1 overflow-y-auto">
+                  <div className="notebook-parchment-scroll min-h-0 flex-1 overflow-y-auto">
                     <div className="hidden [@media(max-height:520px)]:block">
                       <h3 className="text-base leading-snug font-bold text-[#1E150F]">
                         {getItemTitle(selectedItem)}
@@ -656,6 +793,16 @@ export const InventoryNotebookOverlay: React.FC<InventoryNotebookOverlayProps> =
                   >
                     {isFa ? '[G] رها کردن روی زمین' : '[G] Drop on Ground'}
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => setZoomedDocItem(selectedItem)}
+                    aria-label={COPY[lang].zoom.docZoomOpen}
+                    title={COPY[lang].zoom.docZoomOpen}
+                    className="ms-auto inline-flex min-h-[42px] cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-sm border border-[#5A432E]/55 bg-[#EFE3CC]/75 px-4 py-2 text-xs font-semibold text-[#231912] transition-colors hover:border-[#231912] hover:bg-[#E4D3B3] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#231912] [@media(max-height:520px)]:min-h-[32px] [@media(max-height:520px)]:px-3 [@media(max-height:520px)]:py-1 [@media(max-height:520px)]:text-[11px]"
+                  >
+                    <ZoomIn className="h-4 w-4 shrink-0" />
+                    <span>{COPY[lang].zoom.docZoomOpen}</span>
+                  </button>
                 </div>
               </div>
             ) : (
@@ -672,6 +819,198 @@ export const InventoryNotebookOverlay: React.FC<InventoryNotebookOverlayProps> =
           </section>
         </div>
       </div>
+
+      {/* Full-Size Child-Sketch Lightbox Modal */}
+      {zoomedHint && (
+        <div
+          dir={isFa ? 'rtl' : 'ltr'}
+          className={`fixed inset-0 z-50 flex items-center justify-center bg-[#060504]/88 p-4 sm:p-6 ${
+            isFa ? 'font-persian' : 'font-ui-en'
+          }`}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) {
+              setZoomedHint(null);
+            }
+          }}
+        >
+          <div className="relative flex max-h-[92dvh] w-full max-w-2xl flex-col gap-3 overflow-y-auto">
+            <ChildDrawingHintPaper
+              puzzleId={zoomedHint.puzzleId}
+              level={zoomedHint.level}
+              language={lang}
+            />
+            <div className="flex justify-center">
+              <button
+                type="button"
+                onClick={() => setZoomedHint(null)}
+                className="inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-sm border border-[#B39E7D]/60 bg-[#1B140E] px-6 py-2 text-sm font-semibold text-[#F4ECD9] shadow-[0_8px_22px_rgba(0,0,0,0.65)] transition-colors hover:border-[#E5D3B3] hover:bg-[#2C2017] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E5D3B3]"
+              >
+                <X className="h-4 w-4" />
+                <span>{COPY[lang].hints.closeZoomLabel}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Full-Size Document & Evidence Lightbox Modal */}
+      {zoomedDocItem && (
+        <div
+          dir={isFa ? 'rtl' : 'ltr'}
+          className={`fixed inset-0 z-50 flex items-center justify-center bg-[#060504]/90 p-4 sm:p-6 ${
+            isFa ? 'font-persian' : 'font-ui-en'
+          }`}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) {
+              setZoomedDocItem(null);
+            }
+          }}
+        >
+          <div className="relative flex max-h-[92dvh] w-full max-w-2xl flex-col gap-3">
+            <div
+              className="notebook-parchment-scroll flex max-h-[82dvh] flex-col overflow-y-auto rounded-[4px] border-2 border-[#5B4532] p-6 text-[#231911] shadow-[0_24px_64px_rgba(0,0,0,0.88)] sm:p-8 [@media(max-height:520px)]:p-4"
+              style={{
+                backgroundColor: '#E9DBC0',
+                backgroundImage:
+                  'radial-gradient(circle at 82% 18%, rgba(112,76,40,0.16) 0%, transparent 40%), radial-gradient(circle at 18% 82%, rgba(40,28,18,0.11) 0%, transparent 36%), repeating-linear-gradient(to bottom, transparent 0px, transparent 34px, rgba(94,72,50,0.13) 34px, rgba(94,72,50,0.13) 35px)',
+                boxShadow: 'inset 0 0 44px rgba(62,43,23,0.2)',
+              }}
+            >
+              {/* Lightbox Header */}
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#5A432E]/30 pb-3">
+                <div className="min-w-0 flex-1">
+                  <div className="text-[11px] font-medium text-[#6A523D]">
+                    {isFa ? 'پرونده بررسی مدرک · بزرگ‌نمایی' : 'Case Evidence · Enlarged View'}
+                  </div>
+                  <h3 className="mt-0.5 text-xl font-bold text-[#1E150F] sm:text-2xl">
+                    {getItemTitle(zoomedDocItem)}
+                  </h3>
+                </div>
+                <div className="flex shrink-0 items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setDocTextLarge((prev) => !prev)}
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-sm border border-[#5A432E]/45 bg-[#EFE3CC] px-3 py-1.5 text-xs font-semibold text-[#2B2017] transition-colors hover:border-[#241A13] hover:bg-[#E2D0AF]"
+                  >
+                    {docTextLarge ? (
+                      <ZoomOut className="h-3.5 w-3.5" />
+                    ) : (
+                      <ZoomIn className="h-3.5 w-3.5" />
+                    )}
+                    <span>
+                      {docTextLarge
+                        ? COPY[lang].zoom.docTextNormal
+                        : COPY[lang].zoom.docTextLarger}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setZoomedDocItem(null)}
+                    aria-label={COPY[lang].zoom.docZoomClose}
+                    className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-sm border border-[#5A432E]/45 bg-[#EFE3CC] text-[#2B2017] transition-colors hover:border-[#241A13] hover:bg-[#241A13] hover:text-[#F4ECD9]"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Enlarged Sketch + Document Text */}
+              <div className="mt-5 flex flex-col gap-5 sm:flex-row sm:items-start">
+                <div className="mx-auto w-36 shrink-0 -rotate-1 border border-[#AD9675] bg-[#F5EDD9] p-2.5 shadow-[0_6px_16px_rgba(32,19,9,0.22)] sm:mx-0 sm:w-44">
+                  <div className="aspect-square w-full border border-[#C5B293] bg-[#E8DAC0] p-2">
+                    {renderInkSketch(zoomedDocItem.id)}
+                  </div>
+                </div>
+                <div className="min-w-0 flex-1">
+                  {zoomedDocItem.id === 'archive_ledger' && !hud.jigsawSolved && (
+                    <p className="font-mono-num mb-2 text-xs font-semibold text-[#6D281C]">
+                      {isFa
+                        ? `صفحات گردآوری‌شده: ${11 + hud.studyScrapsCollected} از ۱۴`
+                        : `Recovered pages: ${11 + hud.studyScrapsCollected} / 14`}
+                    </p>
+                  )}
+                  {zoomedDocItem.id === 'brass_lantern' && (
+                    <p className="mb-2 text-xs font-medium text-[#594432]">
+                      {isFa
+                        ? hud.lanternAssembled
+                          ? 'وضعیت: مجهز به عدسی شیشه دودی و روغن چراغ'
+                          : 'وضعیت: شاتر ساده (بدون عدسی دودی)'
+                        : hud.lanternAssembled
+                          ? 'Status: Fitted with smoked glass lens'
+                          : 'Status: Bare shutter (no smoked lens fitted)'}
+                    </p>
+                  )}
+                  <p
+                    className={`text-[#261B13] ${
+                      docTextLarge
+                        ? 'text-lg leading-9 sm:text-xl sm:leading-10'
+                        : 'text-base leading-8 sm:text-[17px] sm:leading-9'
+                    }`}
+                  >
+                    {getItemDescription(zoomedDocItem)}
+                  </p>
+                </div>
+              </div>
+
+              {/* Enlarged Morse Code Reference Table */}
+              {zoomedDocItem.id === 'morse_code_guide' && (
+                <div className="mt-5 rounded-[2px] border border-[#5A432E]/45 bg-[#EFE3CC]/85 p-4 shadow-inner">
+                  <div className="mb-2.5 border-b border-[#5A432E]/25 pb-2 text-center text-xs font-semibold text-[#3C2B1E]">
+                    {isFa
+                      ? 'نقطه ( · ) = بوق کوتاه  ·  خط‌تیره ( — ) = بوق بلند'
+                      : 'Dot ( · ) = Short Beep  ·  Dash ( — ) = Long Beep'}
+                  </div>
+                  <div
+                    dir="ltr"
+                    className={`grid grid-cols-2 gap-x-6 gap-y-2 font-mono text-[#231911] ${
+                      docTextLarge ? 'text-base sm:text-lg' : 'text-sm sm:text-base'
+                    }`}
+                  >
+                    {[
+                      ['0', '۰', '— — — — —'],
+                      ['5', '۵', '· · · · ·'],
+                      ['1', '۱', '· — — — —'],
+                      ['6', '۶', '— · · · ·'],
+                      ['2', '۲', '· · — — —'],
+                      ['7', '۷', '— — · · ·'],
+                      ['3', '۳', '· · · — —'],
+                      ['8', '۸', '— — — · ·'],
+                      ['4', '۴', '· · · · —'],
+                      ['9', '۹', '— — — — ·'],
+                    ].map(([enDigit, faDigit, pattern]) => (
+                      <div
+                        key={enDigit}
+                        className="flex items-center justify-between border-b border-[#5A432E]/18 pb-1"
+                      >
+                        <span className="font-bold">
+                          {enDigit}{' '}
+                          <span className="font-persian font-normal text-[#5A432E]">
+                            ({faDigit})
+                          </span>
+                        </span>
+                        <span className="font-bold tracking-wider text-[#1E150F]">
+                          {pattern}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="flex justify-center">
+              <button
+                type="button"
+                onClick={() => setZoomedDocItem(null)}
+                className="inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-sm border border-[#B39E7D]/60 bg-[#1B140E] px-6 py-2 text-sm font-semibold text-[#F4ECD9] shadow-[0_8px_22px_rgba(0,0,0,0.65)] transition-colors hover:border-[#E5D3B3] hover:bg-[#2C2017] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E5D3B3]"
+              >
+                <X className="h-4 w-4" />
+                <span>{COPY[lang].zoom.docZoomClose}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

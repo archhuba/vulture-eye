@@ -1,4 +1,5 @@
-import type { InventoryItem, LanternMode } from '../types';
+import { parseHintItemId } from './hintSystem';
+import type { HintPuzzleId, InventoryItem, LanternMode } from '../types';
 
 export type InventoryItemId = InventoryItem['id'];
 
@@ -189,6 +190,35 @@ export class InventorySystem {
         this.items[i].collected = false;
       }
     }
+  }
+
+  public addDynamicItem(item: InventoryItem): boolean {
+    const existing = this.items.find((i) => i.id === item.id);
+    if (existing) {
+      if (existing.collected) return false;
+      existing.collected = true;
+      return true;
+    }
+    this.items.push({ ...item, collected: true });
+    return true;
+  }
+
+  public removeDynamicHintItems(): void {
+    this.items = this.items.filter((i) => !i.isHintPaper);
+  }
+
+  public removeHintItemsForPuzzle(puzzleId: HintPuzzleId): string[] {
+    const removedIds: string[] = [];
+    this.items = this.items.filter((item) => {
+      if (!item.isHintPaper) return true;
+      const parsed = parseHintItemId(item.id);
+      if (parsed && parsed.puzzleId === puzzleId) {
+        removedIds.push(item.id);
+        return false;
+      }
+      return true;
+    });
+    return removedIds;
   }
 
   public canAssembleLantern(): boolean {

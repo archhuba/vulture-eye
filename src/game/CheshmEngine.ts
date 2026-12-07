@@ -20,12 +20,18 @@ import { triggerDevActSkip } from './core/devSkip';
 import { CanvasRotationPuzzle } from './core/canvasRotationPuzzle';
 import { ChessEndgamePuzzle } from './core/chessEndgamePuzzle';
 import { FloorboardRiddlePuzzle } from './core/floorboardRiddlePuzzle';
+import {
+  HintSystem,
+  isHintItemId,
+  type HintDetectionContext,
+} from './core/hintSystem';
 import { InteractionSystem } from './core/interactionSystem';
 import { InventorySystem } from './core/inventorySystem';
 import { NonEuclideanLivingRoomController } from './core/nonEuclideanLivingRoom';
 import { OldManClimaxController } from './core/oldManClimax';
 import {
   formatKeyHint,
+  isActionKeyPressed,
   KEYBINDS_CHANGED_EVENT,
   KEYBINDS_STORAGE_KEY,
   loadKeybinds,
@@ -76,7 +82,7 @@ import {
 import { buildAct3Stairwell, type StairwellResult } from './rooms/stairwellBuilder';
 import { buildAct2Study, type StudyRoomResult } from './studyBuilder';
 import { createProceduralTextures, type ProceduralTexturePack } from './textures';
-import { ZoneManager } from './zoneManager';
+import { resolveCaseObjectiveStage, ZoneManager } from './zoneManager';
 import {
   detectAutoGraphicsTier,
   GRAPHICS_TIER_PROFILES,
@@ -84,14 +90,17 @@ import {
 } from './core/graphicsQuality';
 import type {
   ActiveInspection3D,
+  EndingRunStats,
   GamePhase,
   GameSettings,
   GraphicsApplyProgress,
+  HintPuzzleId,
   HoveredPropInfo,
   HudSnapshot,
   Inspect3DItemId,
   Language,
   LanternMode,
+  PreGameOptions,
   PropId,
   ResolvedGraphicsQuality,
   SubtitleState,
@@ -362,14 +371,10 @@ export class CheshmEngine {
   private endingSilenceActive = false;
   private endingFade = 0;
   private endingVariant: 'awakening' | 'denial' | null = null;
-  private runPlayTimeSeconds = 0;
+  private accumulatedPlayTimeSeconds = 0;
+  private currentSessionElapsedSeconds = 0;
   private runWrongAttempts = 0;
-  private frozenEndingStats: {
-    playTimeSeconds: number;
-    cluesCount: number;
-    puzzlesSolvedCount: number;
-    wrongAttempts: number;
-  } | null = null;
+  private frozenEndingStats: EndingRunStats | null = null;
   private readonly endingCamPosTmp = new THREE.Vector3();
   private readonly endingCamLookTmp = new THREE.Vector3();
   private readonly endingLookMatTmp = new THREE.Matrix4();
@@ -382,6 +387,7 @@ export class CheshmEngine {
   private readonly dawnBgColor = new THREE.Color(0x292118);
   private climaxLookBlocked = false;
   private chessCheckmateTriggered = false;
+  private studyArchiveComplete = false;
   private suppressClimaxSynthUntilMs = 0;
   private onChessCheckmateCallback?: () => void;
   private audio: AudioManager;
@@ -505,6 +511,10 @@ export class CheshmEngine {
 
   // Inventory, 3D Inspection & World Dropped Items state
   private inventorySystem = new InventorySystem();
+  private hintSystem = new HintSystem();
+  private hintsEnabled = true;
+  private heartConditionMode = false;
+  private autoSelectInventoryItemId: Inspect3DItemId | null = null;
   private activeInspection: ActiveInspection3D | null = null;
   private isDraggingInspect = false;
   private inspectLastX = 0;
@@ -533,8 +543,11 @@ export class CheshmEngine {
   private keybinds: KeybindsMap = loadKeybinds();
   private joystickInput = { x: 0, y: 0 };
 
-  // Drag-look fallback state
+  // Drag-look fallback state & focus zoom
   private isDraggingLook = false;
+  private isRightMouseZoomHeld = false;
+  private isTouchFocusZoomToggled = false;
+  private isFocusZoomed = false;
   private lastPointerX = 0;
   private lastPointerY = 0;
   private pointerDownX = 0;
@@ -672,6 +685,7 @@ export class CheshmEngine {
       {
         getLanguage: () => this.settings.language,
         onSolved: () => {
+          this.clearSolvedPuzzleHints('living_room_paintings');
           const lang = this.settings.language;
           this.audio.showSubtitle(
             COPY[lang].narratorSpeaker,
@@ -832,15 +846,24 @@ export class CheshmEngine {
       },
       onTvJumpscareStart: () => {
         this.room.showTvShadowSilhouette(false);
-        this.oldManRig.setActive(true);
-        this.room.setTvJumpscareLight(4.8);
-        this.audio.playTvJumpscare();
-        this.jumpscareShakeTimer = 0.55;
-        this.tvJumpscareGlitch = 1.0;
-        this.stressLevel = Math.max(this.stressLevel, 98);
+        if (!this.heartConditionMode) {
+          this.oldManRig.setActive(true);
+          this.room.setTvJumpscareLight(4.8);
+          this.audio.playTvJumpscare();
+          this.jumpscareShakeTimer = 0.55;
+          this.tvJumpscareGlitch = 1.0;
+          this.stressLevel = Math.max(this.stressLevel, 98);
+        }
         this.pushHudSnapshot(true);
       },
       onTvJumpscareUpdate: (scareElapsed, dt) => {
+        if (this.heartConditionMode) {
+          this.oldManRig?.setActive(false);
+          this.room?.setTvJumpscareLight(0);
+          this.tvJumpscareGlitch = 0;
+          this.jumpscareShakeTimer = 0;
+          return;
+        }
         this.oldManRig.update(scareElapsed, dt);
         this.tvJumpscareGlitch = Math.max(0, 1 - scareElapsed / 0.55);
         const strobe =
@@ -934,17 +957,20 @@ export class CheshmEngine {
       onHeartbeatEscalate: (intensity, penaltyBoost, thumpPos) => {
         if (this.endingSilenceActive) return;
         this.act4HeartbeatIntensity = Math.max(this.act4HeartbeatIntensity, intensity);
-        if (penaltyBoost > 0) {
-          this.audio.boostHeartbeatPenalty(penaltyBoost);
-        }
-        if (thumpPos) {
-          this.audio.playFloorboardCloseThud(thumpPos.x, thumpPos.y - 0.12, thumpPos.z);
+        if (!this.heartConditionMode) {
+          if (penaltyBoost > 0) {
+            this.audio.boostHeartbeatPenalty(penaltyBoost);
+          }
+          if (thumpPos) {
+            this.audio.playFloorboardCloseThud(thumpPos.x, thumpPos.y - 0.12, thumpPos.z);
+          }
         }
         this.pushHudSnapshot(true);
       },
       onCameraTremorChange: (intensity) => {
-        this.act4CameraTremor = this.endingSilenceActive ? 0 : intensity;
-        if (!this.endingSilenceActive && intensity > 0.5) {
+        const suppressed = this.endingSilenceActive || this.heartConditionMode;
+        this.act4CameraTremor = suppressed ? 0 : intensity;
+        if (!suppressed && intensity > 0.5) {
           this.act4FloorThumpTimer = 0.42;
         }
       },
@@ -953,9 +979,13 @@ export class CheshmEngine {
         if (this.endingSilenceActive) return;
         this.act4MentalAttackActive = true;
         this.act4HeartbeatIntensity = Math.max(this.act4HeartbeatIntensity, 0.34);
-        this.act4CameraTremor = 0.28;
-        this.audio.boostHeartbeatPenalty(0.18);
-        soundManager.playNonPositional('mental_attack', { loop: false });
+        if (!this.heartConditionMode) {
+          this.act4CameraTremor = 0.28;
+          this.audio.boostHeartbeatPenalty(0.18);
+          soundManager.playNonPositional('mental_attack', { loop: false });
+        } else {
+          this.act4CameraTremor = 0;
+        }
         this.pushHudSnapshot(true);
       },
       onMentalAttackProgress: (progress) => {
@@ -963,8 +993,12 @@ export class CheshmEngine {
         const p = THREE.MathUtils.clamp(progress, 0, 1);
         const eased = p * p * (3 - 2 * p);
         this.act4HeartbeatIntensity = 0.34 + 0.66 * eased;
-        this.act4CameraTremor = 0.26 + 0.74 * eased;
-        this.stressLevel = Math.max(this.stressLevel, 56 + 42 * eased);
+        if (!this.heartConditionMode) {
+          this.act4CameraTremor = 0.26 + 0.74 * eased;
+          this.stressLevel = Math.max(this.stressLevel, 56 + 42 * eased);
+        } else {
+          this.act4CameraTremor = 0;
+        }
       },
       onMotherMirrorCue: () => {
         // Hard-cut mental_attack.mp3 & duck out after_old_man_death.mp3 so Mother's cue lands in stark clarity
@@ -1215,6 +1249,7 @@ export class CheshmEngine {
         }
       },
       onTriggerLightningFlash: (intensity) => {
+        if (this.heartConditionMode) return;
         this.oldManRoom.triggerLightningFlash(intensity);
         // Trigger /audio/jumpscare_impact.mp3 exclusively for the post-chess Old Man jumpscare (~0.88)
         // and mute the immediate legacy synthesized crash in OldManClimaxController to prevent overlap
@@ -1225,9 +1260,11 @@ export class CheshmEngine {
         // Handled natively inside OldManClimaxController.setStandingJumpscareActive
       },
       onBoostStress: (minStress) => {
+        if (this.heartConditionMode) return;
         this.stressLevel = Math.max(this.stressLevel, minStress);
         this.pushHudSnapshot(true);
       },
+      isHeartConditionMode: () => this.heartConditionMode,
       getLanguage: () => this.settings.language,
       getAudioOptions: () => {
         const suppress = performance.now() < this.suppressClimaxSynthUntilMs;
@@ -1255,10 +1292,14 @@ export class CheshmEngine {
         this.audio.playFloorboardOpen(pos.x, pos.y, pos.z);
       },
       onTrapOrWrongOrder: (pos) => {
-        this.audio.playFloorboardBreak(pos.x, pos.y, pos.z);
-        this.audio.boostHeartbeatPenalty(0.36);
-        this.stressLevel = Math.min(100, Math.max(this.stressLevel + 16, 68));
-        this.slamShakeTimer = 0.22;
+        if (this.heartConditionMode) {
+          this.audio.playFloorboardCloseThud(pos.x, pos.y, pos.z);
+        } else {
+          this.audio.playFloorboardBreak(pos.x, pos.y, pos.z);
+          this.audio.boostHeartbeatPenalty(0.36);
+          this.stressLevel = Math.min(100, Math.max(this.stressLevel + 16, 68));
+          this.slamShakeTimer = 0.22;
+        }
         this.pushHudSnapshot(true);
       },
       onPlaceRemainsInCavity: (pos) => {
@@ -1273,6 +1314,7 @@ export class CheshmEngine {
         this.narrativeTime = '4:00 AM';
         this.floorboardBurialCompleted = true;
         this.floorboardBurialRequired = false;
+        this.clearSolvedPuzzleHints('oldman_floorboard');
         window.dispatchEvent(
           new CustomEvent('cheshm:narrativeTimeAdvanced', { detail: { time: '4:00 AM' } }),
         );
@@ -1540,7 +1582,7 @@ export class CheshmEngine {
 
     // Pre-build and register the post-bedroom front entrance hallway upfront (inactive)
     // so its lights are parked in invariant lightParkingGroup from boot and its meshes are compiled upfront.
-    this.postBedroomHallway = buildPostBedroomStraightHallway();
+    this.postBedroomHallway = buildPostBedroomStraightHallway(maxAnisotropy);
     this.scene.add(this.postBedroomHallway.hallwayGroup);
     this.zoneManager.registerZone({
       id: 'post_bedroom_hallway',
@@ -1677,6 +1719,7 @@ export class CheshmEngine {
         }
         if (solved && !this.jigsawSolved) {
           this.jigsawSolved = true;
+          this.updateStudyArchiveCompleteFlag();
           this.study.unlockHollowBook();
           this.audio.playInspectChime();
           if (!this.jigsawSolvedVoPlayed) {
@@ -1743,6 +1786,34 @@ export class CheshmEngine {
       this.compileFullSceneUpfront();
     } else {
       this.applyGraphicsSettingsSync(false);
+    }
+    this.syncHeartConditionToSubsystems();
+  }
+
+  public setRunAccessibilityOptions(options: PreGameOptions): void {
+    this.hintsEnabled = options.hintsEnabled;
+    this.heartConditionMode = options.heartConditionMode;
+    this.hintSystem.setEnabled(this.hintsEnabled);
+    if (!this.hintsEnabled) {
+      this.inventorySystem.removeDynamicHintItems();
+    }
+    this.syncHeartConditionToSubsystems();
+    this.pushHudSnapshot(true);
+  }
+
+  private syncHeartConditionToSubsystems(): void {
+    this.nonEuclideanLivingRoom?.setHeartConditionMode(this.heartConditionMode);
+    this.kitchen?.setHeartConditionMode?.(this.heartConditionMode);
+    this.oldManRoom?.setHeartConditionMode?.(this.heartConditionMode);
+    if (this.heartConditionMode) {
+      this.slamShakeTimer = 0;
+      this.explosionShakeTimer = 0;
+      this.collapseShakeTimer = 0;
+      this.jumpscareShakeTimer = 0;
+      this.clockShakeTimer = 0;
+      this.tvJumpscareGlitch = 0;
+      this.act4CameraTremor = 0;
+      this.act4FloorThumpTimer = 0;
     }
   }
 
@@ -2229,6 +2300,7 @@ export class CheshmEngine {
     if (this.floorboardBurialCompleted) return;
     this.floorboardBurialCompleted = true;
     this.floorboardBurialRequired = false;
+    this.clearSolvedPuzzleHints('oldman_floorboard');
     this.startAfterOldManDeathMusic();
     if (!this.postBedroomHallwayMounted) {
       this.mountPostBedroomHallway();
@@ -2258,6 +2330,7 @@ export class CheshmEngine {
     window.addEventListener('resize', this.handleResize);
     window.addEventListener('keydown', this.handleKeyDown);
     window.addEventListener('keyup', this.handleKeyUp);
+    window.addEventListener('blur', this.handleWindowBlur);
     window.addEventListener(KEYBINDS_CHANGED_EVENT, this.handleKeybindsChanged);
     window.addEventListener('storage', this.handleStorageChanged);
     window.addEventListener('cheshm:floorboardBurialStarted', this.handleFloorboardBurialStarted);
@@ -2331,17 +2404,42 @@ export class CheshmEngine {
     return { x, y };
   }
 
+  private handleWindowBlur = () => {
+    this.keys = {};
+    this.isDraggingLook = false;
+    this.isDraggingInspect = false;
+    this.clearFocusZoom(false);
+    this.pushHudSnapshot(true);
+  };
+
+  private clearFocusZoom(immediateFovReset = false): void {
+    this.isRightMouseZoomHeld = false;
+    this.isTouchFocusZoomToggled = false;
+    this.isFocusZoomed = false;
+    if (immediateFovReset && this.camera && Math.abs(this.camera.fov - 60) > 0.01) {
+      this.camera.fov = 60;
+      this.camera.updateProjectionMatrix();
+    }
+  }
+
   private handleCanvasContextMenu = (e: MouseEvent) => {
-    if (this.phase === 'jigsaw') {
+    if (this.phase === 'jigsaw' || this.phase === 'playing' || this.phase === 'inspect3d') {
       e.preventDefault();
     }
   };
 
   private handleCanvasWheel = (e: WheelEvent) => {
-    if (this.phase !== 'jigsaw') return;
-    e.preventDefault();
-    const ndc = this.clientToNdc(e.clientX, e.clientY);
-    this.jigsawStage.handleWheel(e.deltaY, ndc.x, ndc.y);
+    if (this.phase === 'jigsaw') {
+      e.preventDefault();
+      const ndc = this.clientToNdc(e.clientX, e.clientY);
+      this.jigsawStage.handleWheel(e.deltaY, ndc.x, ndc.y);
+      return;
+    }
+    if (this.phase === 'inspect3d') {
+      e.preventDefault();
+      const delta = e.deltaY < 0 ? 0.14 : -0.14;
+      this.zoomInspection3D(delta);
+    }
   };
 
   private handleCanvasTouchStart = (e: TouchEvent) => {
@@ -2395,6 +2493,7 @@ export class CheshmEngine {
     const isInventoryKey = matchesActionCode(e.code, this.keybinds, 'inventory');
     const isLanternKey = matchesActionCode(e.code, this.keybinds, 'lantern');
     const isCrouchKey = matchesActionCode(e.code, this.keybinds, 'crouch');
+    const isHintKey = matchesActionCode(e.code, this.keybinds, 'requestHint');
 
     if (this.phase === 'jigsaw') {
       if (isPauseKey) {
@@ -2490,7 +2589,24 @@ export class CheshmEngine {
 
     if (this.phase !== 'playing' || this.endingCameraOverride) return;
 
-    if (isLanternKey && !e.repeat) {
+    const targetEl = e.target as HTMLElement | null;
+    const isEditableTarget = Boolean(
+      targetEl &&
+        (targetEl.tagName === 'INPUT' ||
+          targetEl.tagName === 'TEXTAREA' ||
+          targetEl.isContentEditable),
+    );
+    if (isEditableTarget) return;
+
+    if (
+      this.hintsEnabled &&
+      isHintKey &&
+      !e.repeat &&
+      !(this.oldManClimax?.isChoreographyActive() ?? false)
+    ) {
+      e.preventDefault();
+      this.requestPuzzleHint();
+    } else if (isLanternKey && !e.repeat) {
       this.cycleLanternMode();
     } else if (isInteractKey && !e.repeat) {
       this.inspectHoveredProp();
@@ -2546,6 +2662,13 @@ export class CheshmEngine {
     this.audio.unlockAndStart();
 
     if (e.pointerType === 'touch') return;
+
+    if (e.button === 2) {
+      if (!this.inventorySystem.isOpen && !this.climaxLookBlocked) {
+        this.isRightMouseZoomHeld = true;
+      }
+      return;
+    }
 
     if (this.pointerLocked) {
       if (e.button === 0) {
@@ -2617,7 +2740,8 @@ export class CheshmEngine {
     }
 
     if (this.phase !== 'playing' || this.climaxLookBlocked || this.endingCameraOverride) return;
-    const sens = 0.0022 * this.settings.mouseSensitivity;
+    const fovScale = THREE.MathUtils.clamp((this.camera?.fov ?? 60) / 60, 0.35, 1);
+    const sens = 0.0022 * this.settings.mouseSensitivity * fovScale;
 
     if (this.pointerLocked) {
       this.yaw -= e.movementX * sens;
@@ -2642,6 +2766,9 @@ export class CheshmEngine {
   };
 
   private handleWindowPointerUp = (e: PointerEvent) => {
+    if (e.button === 2) {
+      this.isRightMouseZoomHeld = false;
+    }
     if (this.phase === 'jigsaw') {
       this.jigsawStage.handlePointerUp();
       return;
@@ -2802,10 +2929,19 @@ export class CheshmEngine {
     this.kitchenRadioHasTape = false;
     this.kitchen?.restoreOpenContainers([]);
     this.kitchen?.setMorseGuideCollected(false);
-    this.runPlayTimeSeconds = 0;
+    this.accumulatedPlayTimeSeconds = 0;
+    this.currentSessionElapsedSeconds = 0;
     this.runWrongAttempts = 0;
+    this.studyArchiveComplete = false;
+    this.chessCheckmateTriggered = false;
     this.frozenEndingStats = null;
+    this.clearFocusZoom(true);
+    this.hintSystem.reset();
+    this.hintSystem.setEnabled(this.hintsEnabled);
+    this.inventorySystem.removeDynamicHintItems();
+    this.autoSelectInventoryItemId = null;
     this.pendingStudyBookCollapseSequence = false;
+    this.syncHeartConditionToSubsystems();
     this.audio.setAmbientZone('living_room', 0.2);
 
     // Cleanly reset any menu preview states so Act 1 begins in its pristine state
@@ -2910,7 +3046,10 @@ export class CheshmEngine {
     this.cancelPendingLivingRoomNarratorTimer();
     this.doorNarratorRunId += 1;
     this.doorNarratorAudioDone = false;
-    saveManager.incrementLoopAndResetToAct1();
+    saveManager.incrementLoopAndResetToAct1({
+      hintsEnabled: this.hintsEnabled,
+      heartConditionMode: this.heartConditionMode,
+    });
     this.cluesRead.clear();
     this.oldManClimaxSaved = false;
     this.kitchenSurgeSaved = false;
@@ -2928,9 +3067,18 @@ export class CheshmEngine {
     this.room?.setMenuPreviewDoorOpen(false);
     this.endingFade = 0;
     this.endingVariant = null;
-    this.runPlayTimeSeconds = 0;
+    this.accumulatedPlayTimeSeconds = 0;
+    this.currentSessionElapsedSeconds = 0;
     this.runWrongAttempts = 0;
+    this.studyArchiveComplete = false;
+    this.chessCheckmateTriggered = false;
     this.frozenEndingStats = null;
+    this.clearFocusZoom(true);
+    this.hintSystem.reset();
+    this.hintSystem.setEnabled(this.hintsEnabled);
+    this.inventorySystem.removeDynamicHintItems();
+    this.syncHeartConditionToSubsystems();
+    this.autoSelectInventoryItemId = null;
     this.endingSilenceActive = false;
     this.endingCameraOverride = false;
     this.afterOldManDeathMusicStarted = false;
@@ -3022,12 +3170,32 @@ export class CheshmEngine {
     return solved;
   }
 
+  private updateStudyArchiveCompleteFlag(): void {
+    if (this.studyArchiveComplete) return;
+    const hasDoctorNote =
+      this.doctorNameDiscovered ||
+      this.cluesRead.has('study_doctor_note') ||
+      this.inventorySystem.hasItem('study_doctor_note');
+    if (
+      this.archiveLedgerCollected &&
+      this.collectedScraps.scrap1 &&
+      this.collectedScraps.scrap2 &&
+      this.collectedScraps.scrap3 &&
+      hasDoctorNote &&
+      (this.hollowBookCollected || this.jigsawSolved)
+    ) {
+      this.studyArchiveComplete = true;
+    }
+  }
+
   public triggerCheckpointSave(
     act: SaveActNumber,
     checkpointId: string,
     labelFa: string,
     labelEn: string,
   ): void {
+    this.updateStudyArchiveCompleteFlag();
+    this.cleanupHintsForAllSolvedPuzzles();
     saveManager.saveCheckpoint({
       act,
       checkpointId,
@@ -3049,6 +3217,12 @@ export class CheshmEngine {
       kitchenOpenContainers: this.previousZonesUnloaded
         ? []
         : (this.kitchen?.getOpenContainerIds() ?? []),
+      accumulatedPlayTimeSeconds: this.getTotalPlayTimeSeconds(),
+      totalHintsUsed: this.hintSystem.getTotalHintsUsed(),
+      hintsEnabled: this.hintsEnabled,
+      heartConditionMode: this.heartConditionMode,
+      studyArchiveComplete: this.studyArchiveComplete,
+      chessSolved: this.chessCheckmateTriggered,
     });
     this.savingIndicatorTimer = 2.0;
     this.pushHudSnapshot(true);
@@ -3064,6 +3238,16 @@ export class CheshmEngine {
     await this.audio.unlockAndStart();
     this.audio.setPaused(false);
     soundManager.setPaused(false);
+    this.setRunAccessibilityOptions({
+      hintsEnabled: save.hintsEnabled ?? true,
+      heartConditionMode: save.heartConditionMode ?? false,
+    });
+    this.accumulatedPlayTimeSeconds = Math.max(
+      0,
+      save.accumulatedPlayTimeSeconds ?? 0,
+    );
+    this.currentSessionElapsedSeconds = 0;
+    this.frozenEndingStats = null;
     this.endingFade = 1;
     this.menuView = 'main';
     this.menuFlyActive = false;
@@ -3075,6 +3259,25 @@ export class CheshmEngine {
     const solved = new Set(save.puzzlesSolved);
     const invSet = new Set(save.inventory);
     this.cluesRead = new Set(save.cluesRead);
+    this.clearFocusZoom(true);
+
+    const hasAllScrapsInSave =
+      solved.has('scrap_1') && solved.has('scrap_2') && solved.has('scrap_3');
+    const hasDoctorInSave =
+      solved.has('doctor_name_discovered') ||
+      this.cluesRead.has('study_doctor_note') ||
+      invSet.has('study_doctor_note');
+    const hasLedgerInSave =
+      solved.has('archive_ledger_collected') || invSet.has('archive_ledger');
+    const hasBookOrJigsawInSave =
+      solved.has('hollow_book_collected') ||
+      invSet.has('crimson_morse_book') ||
+      solved.has('jigsaw_solved');
+    this.studyArchiveComplete =
+      typeof save.studyArchiveComplete === 'boolean'
+        ? save.studyArchiveComplete
+        : hasAllScrapsInSave && hasDoctorInSave && hasLedgerInSave && hasBookOrJigsawInSave;
+    this.chessCheckmateTriggered = Boolean(save.chessSolved);
 
     // 1. Restore Inventory & Lantern state
     const lanternAssembled =
@@ -3107,6 +3310,17 @@ export class CheshmEngine {
     if (itemsToCollect.length > 0) {
       this.inventorySystem.collectItems(itemsToCollect);
     }
+    this.inventorySystem.removeDynamicHintItems();
+    if (this.hintsEnabled) {
+      const restoredHints = this.hintSystem.restoreFromInventoryIds(
+        save.inventory,
+        save.totalHintsUsed,
+      );
+      for (let i = 0; i < restoredHints.length; i++) {
+        this.inventorySystem.addDynamicItem(restoredHints[i]);
+      }
+    }
+    this.autoSelectInventoryItemId = null;
     if (invSet.has('clue_photo') || this.cluesRead.has('clue_photo') || save.act >= 2) {
       this.room?.hideClueMesh('clue_photo');
     }
@@ -3208,7 +3422,7 @@ export class CheshmEngine {
       this.studyEnteredVoPlayed = true;
       if (!this.studyDisposed) {
         this.study.hideNoteMesh();
-        this.study.explodeBulb2();
+        this.study.explodeBulb2({ quiet: true, immediate: true });
       }
     }
 
@@ -3443,6 +3657,9 @@ export class CheshmEngine {
       }
     }
 
+    // Ensure any solved-puzzle hint papers from older saves are cleaned up on load
+    this.cleanupHintsForAllSolvedPuzzles();
+
     // 6. Restore Player Position, Rotation, Lantern Mode & Active Zone
     this.playerPos.set(
       save.playerPosition.x,
@@ -3596,6 +3813,7 @@ export class CheshmEngine {
     this.oldManRoom?.act4Interrogation?.syncTalkingFromSpeaker(null);
     this.keys = {};
     this.isDraggingLook = false;
+    this.clearFocusZoom(true);
     if (document.pointerLockElement) {
       try {
         document.exitPointerLock();
@@ -3614,10 +3832,10 @@ export class CheshmEngine {
     this.audio.setPaused(false);
     soundManager.setPaused(false);
     this.phase = 'playing';
-    resumeActiveVoice();
     this.oldManRoom?.act4Interrogation?.syncTalkingFromSpeaker(
       this.subtitle?.speaker ?? null,
     );
+    resumeActiveVoice();
     this.requestPointerLockSafe();
     this.pushHudSnapshot(true);
   }
@@ -3691,12 +3909,138 @@ export class CheshmEngine {
     }
   }
 
+  private buildHintDetectionContext(): HintDetectionContext {
+    return {
+      livingRoomZoneActive: this.zoneManager.isZoneActive('living_room'),
+      studyZoneActive: this.zoneManager.isZoneActive('study'),
+      kitchenZoneActive: this.zoneManager.isZoneActive('kitchen'),
+      bedroomZoneActive: this.zoneManager.isZoneActive('bedroom'),
+      inStudy: this.inStudy,
+      inKitchen: this.inKitchen,
+      inBedroom: this.inBedroom,
+      previousZonesUnloaded: this.previousZonesUnloaded,
+      boxUnlocked: this.boxUnlocked,
+      canvasPuzzleSolved: this.canvasPuzzle
+        ? this.canvasPuzzle.isSolved()
+        : this.doorUnlocked,
+      hollowBookCollected: this.hollowBookCollected,
+      hasKitchenKey: this.inventorySystem.hasKitchenKey(),
+      kitchenDoorUnlocked: this.inventorySystem.isKitchenDoorUnlocked(),
+      kitchenClockSolved: this.kitchen?.clockPuzzle.state.solved ?? false,
+      kitchenStairwellKeyTaken: Boolean(
+        this.kitchen?.sinkPuzzle.state.stairwellKeyTaken ||
+          this.inventorySystem.hasStairwellKey(),
+      ),
+      chessCheckmateTriggered: this.chessCheckmateTriggered,
+      floorboardBuried: Boolean(
+        this.floorboardBurialCompleted ||
+          this.floorboardPuzzle?.areRemainsBuried(),
+      ),
+    };
+  }
+
+  private getTotalPlayTimeSeconds(): number {
+    return this.accumulatedPlayTimeSeconds + this.currentSessionElapsedSeconds;
+  }
+
+  private clearSolvedPuzzleHints(puzzleId: HintPuzzleId): void {
+    const removedIds = this.inventorySystem.removeHintItemsForPuzzle(puzzleId);
+    if (
+      this.autoSelectInventoryItemId &&
+      removedIds.includes(this.autoSelectInventoryItemId)
+    ) {
+      this.autoSelectInventoryItemId = null;
+    }
+  }
+
+  private cleanupHintsForAllSolvedPuzzles(): void {
+    if (this.boxUnlocked) {
+      this.clearSolvedPuzzleHints('living_room_box');
+    }
+    if (this.canvasPuzzle?.isSolved()) {
+      this.clearSolvedPuzzleHints('living_room_paintings');
+    }
+    if (this.hollowBookCollected) {
+      this.clearSolvedPuzzleHints('study_library');
+    }
+    if (
+      this.kitchen?.sinkPuzzle.state.stairwellKeyTaken ||
+      this.inventorySystem.hasStairwellKey() ||
+      this.previousZonesUnloaded
+    ) {
+      this.clearSolvedPuzzleHints('kitchen_radio_clock');
+    }
+    if (this.chessCheckmateTriggered) {
+      this.clearSolvedPuzzleHints('oldman_chess');
+    }
+    if (
+      this.floorboardBurialCompleted ||
+      this.floorboardPuzzle?.isCompleted()
+    ) {
+      this.clearSolvedPuzzleHints('oldman_floorboard');
+    }
+  }
+
+  public requestPuzzleHint(): void {
+    if (!this.hintsEnabled) return;
+    const hintsCopy = COPY[this.settings.language].hints;
+    const result = this.hintSystem.requestNextHint(
+      this.buildHintDetectionContext(),
+    );
+
+    if (result.status === 'no_active_puzzle' || !result.entry) {
+      this.audio.showSubtitle(
+        hintsCopy.addedSubtitleTitle,
+        hintsCopy.noActivePuzzleBody,
+        4000,
+      );
+      this.pushHudSnapshot(true);
+      return;
+    }
+
+    this.inventorySystem.addDynamicItem(result.entry.inventoryItem);
+    this.autoSelectInventoryItemId = result.entry.itemId;
+
+    // Resume from pause into the open Inventory Notebook (keeping cursor free to view/zoom)
+    if (this.phase === 'paused') {
+      this.orientationAutoPaused = false;
+      soundManager.unlock();
+      this.audio.unlockAndStart();
+      this.audio.setPaused(false);
+      soundManager.setPaused(false);
+      this.phase = 'playing';
+      resumeActiveVoice();
+    }
+
+    this.keys = {};
+    this.isDraggingLook = false;
+    if (document.pointerLockElement) {
+      try {
+        document.exitPointerLock();
+      } catch {
+        // Ignore
+      }
+    }
+
+    this.inventorySystem.setOpen(true);
+    this.audio.playPaperRustle();
+    this.audio.showSubtitle(
+      hintsCopy.addedSubtitleTitle,
+      result.status === 'granted'
+        ? hintsCopy.addedSubtitleBody
+        : hintsCopy.maxSubtitleBody,
+      4500,
+    );
+    this.pushHudSnapshot(true);
+  }
+
   public toggleInventory() {
     if (this.phase !== 'playing') return;
     const opened = this.inventorySystem.toggleOpen();
     if (opened) {
       this.keys = {};
       this.isDraggingLook = false;
+      this.clearFocusZoom(true);
       this.audio.playPaperRustle();
       if (document.pointerLockElement) {
         try {
@@ -3706,6 +4050,7 @@ export class CheshmEngine {
         }
       }
     } else {
+      this.autoSelectInventoryItemId = null;
       this.audio.playPaperRustle();
       this.requestPointerLockSafe();
     }
@@ -3714,6 +4059,7 @@ export class CheshmEngine {
 
   public useInventoryItem(itemId: Inspect3DItemId) {
     if (this.phase !== 'playing') return;
+    if (isHintItemId(itemId)) return;
 
     if (itemId === 'archive_ledger') {
       this.openJigsawPuzzle();
@@ -3773,6 +4119,7 @@ export class CheshmEngine {
 
   public dropInventoryItem(itemId: Inspect3DItemId) {
     if (this.phase !== 'playing') return;
+    if (isHintItemId(itemId)) return;
 
     const isClimaxItem = Boolean(
       this.oldManClimax?.isClimaxInspectItem(itemId) &&
@@ -4200,13 +4547,36 @@ export class CheshmEngine {
 
   public applyTouchLookDelta(dx: number, dy: number) {
     if (this.phase !== 'playing' || this.climaxLookBlocked) return;
-    const sens = 0.004 * this.settings.mouseSensitivity;
+    const fovScale = THREE.MathUtils.clamp((this.camera?.fov ?? 60) / 60, 0.35, 1);
+    const sens = 0.004 * this.settings.mouseSensitivity * fovScale;
     this.yaw -= dx * sens;
     this.pitch = THREE.MathUtils.clamp(
       this.pitch - dy * sens,
       -Math.PI * 0.42,
       Math.PI * 0.42,
     );
+  }
+
+  public toggleTouchFocusZoom(): void {
+    if (this.phase !== 'playing' || this.inventorySystem.isOpen || this.endingCameraOverride) return;
+    this.isTouchFocusZoomToggled = !this.isTouchFocusZoomToggled;
+    this.isFocusZoomed =
+      this.isTouchFocusZoomToggled ||
+      this.isRightMouseZoomHeld ||
+      isActionKeyPressed(this.keys, this.keybinds, 'focusZoom');
+    this.pushHudSnapshot(true);
+  }
+
+  public zoomInspection3D(delta: number): void {
+    if (this.phase !== 'inspect3d' || !this.inspectStage) return;
+    this.inspectStage.adjustZoom(delta);
+    this.pushHudSnapshot(true);
+  }
+
+  public resetInspection3DZoom(): void {
+    if (this.phase !== 'inspect3d' || !this.inspectStage) return;
+    this.inspectStage.resetZoom();
+    this.pushHudSnapshot(true);
   }
 
   public openJigsawPuzzle() {
@@ -4219,6 +4589,7 @@ export class CheshmEngine {
     }
     this.keys = {};
     this.isDraggingLook = false;
+    this.clearFocusZoom(true);
     this.inventorySystem.setOpen(false);
     this.lantern.group.visible = false;
     this.jigsawStage.open(this.collectedScraps, this.jigsawSolved);
@@ -4276,6 +4647,7 @@ export class CheshmEngine {
     }
     this.keys = {};
     this.isDraggingLook = false;
+    this.clearFocusZoom(true);
     this.inventorySystem.setOpen(false);
     this.lantern.group.visible = false;
     this.interactionSystem.clearHover();
@@ -4291,9 +4663,13 @@ export class CheshmEngine {
       onClose: () => this.closeKitchenClock(),
       onSolved: () => {
         this.kitchen.clockPuzzle.setTickAudioEnvironment(false, 0, true);
-        this.kitchen.playClockSolvedAudio();
-        this.stressLevel = Math.min(100, this.stressLevel + 15);
-        this.clockShakeTimer = 0.65;
+        if (this.heartConditionMode) {
+          this.audio.playLockOpen();
+        } else {
+          this.kitchen.playClockSolvedAudio();
+          this.stressLevel = Math.min(100, this.stressLevel + 15);
+          this.clockShakeTimer = 0.65;
+        }
         void playVoiceCue('mom_act1_midnight');
         this.pushHudSnapshot(true);
       },
@@ -4390,7 +4766,9 @@ export class CheshmEngine {
     // subtly from behind the closed Study door right before the 28-book collapse!
     const fireBehindDoorKnocking = () => {
       if (this.disposed) return;
-      this.audio.playFrontDoorKnocking(-1.18, 1.55, -9.0);
+      if (!this.heartConditionMode) {
+        this.audio.playFrontDoorKnocking(-1.18, 1.55, -9.0);
+      }
       this.audio.playVO('mother_front_door', this.settings.language, 5600);
     };
 
@@ -4504,6 +4882,7 @@ export class CheshmEngine {
     }
     this.keys = {};
     this.isDraggingLook = false;
+    this.clearFocusZoom(true);
     this.inspectPointerDownActive = false;
     this.lantern.group.visible = false;
     this.inspectStage.setActiveItem(itemId);
@@ -4546,6 +4925,7 @@ export class CheshmEngine {
       bookOpen: itemId === 'crimson_morse_book' ? false : undefined,
     };
     this.cluesRead.add(itemId);
+    this.updateStudyArchiveCompleteFlag();
     this.phase = 'inspect3d';
     this.audio.playInspectChime();
     // Library Exploding Bulb: the instant the player inspects the crumpled desk note,
@@ -4572,6 +4952,7 @@ export class CheshmEngine {
     }
     if (this.inspectStage.isStudyNoteUpsideDown()) {
       this.doctorNameDiscovered = true;
+      this.updateStudyArchiveCompleteFlag();
       this.pendingBulbExplosion = true;
       this.audio.playInspectChime();
       this.audio.playVO('doctor_name_found', this.settings.language, 7200);
@@ -4591,11 +4972,17 @@ export class CheshmEngine {
     if (this.studyBulb2Exploded) return;
     this.studyBulb2Exploded = true;
     this.bulbExplosionDelayTimer = -1;
-    this.study.explodeBulb2();
-    const p = this.study.bulb2WorldPos;
-    this.audio.playBulbExplosion(p.x, p.y, p.z);
-    this.explosionShakeTimer = 0.45;
-    this.stressLevel = Math.min(96, Math.max(78, this.stressLevel + 28));
+    if (this.heartConditionMode) {
+      this.audio.stopBulbBuzz();
+      this.study.explodeBulb2({ quiet: true });
+      this.audio.playDialClick();
+    } else {
+      this.study.explodeBulb2();
+      const p = this.study.bulb2WorldPos;
+      this.audio.playBulbExplosion(p.x, p.y, p.z);
+      this.explosionShakeTimer = 0.45;
+      this.stressLevel = Math.min(96, Math.max(78, this.stressLevel + 28));
+    }
     this.triggerCheckpointSave(
       2,
       'act2_doctor_note_bulb_done',
@@ -4722,6 +5109,7 @@ export class CheshmEngine {
     }
 
     this.boxUnlocked = true;
+    this.clearSolvedPuzzleHints('living_room_box');
     this.tvArmed = true;
     this.room.openLockedBox();
     this.inspectStage.syncPuzzleBoxState(
@@ -4749,8 +5137,11 @@ export class CheshmEngine {
   private handleChessCheckmate() {
     if (this.chessCheckmateTriggered) return;
     this.chessCheckmateTriggered = true;
+    this.clearSolvedPuzzleHints('oldman_chess');
     this.stageMilestoneChessWonJumpscare();
-    this.stressLevel = Math.min(100, Math.max(85, this.stressLevel + 18));
+    if (!this.heartConditionMode) {
+      this.stressLevel = Math.min(100, Math.max(85, this.stressLevel + 18));
+    }
     this.audio.playInspectChime();
     this.onChessCheckmateCallback?.();
     window.dispatchEvent(new CustomEvent('cheshm:chessCheckmate'));
@@ -4802,7 +5193,9 @@ export class CheshmEngine {
       }
       if (postRes.type === 'front_door_locked') {
         this.audio.playDialClick();
-        this.audio.playFrontDoorKnocking(18.92, 5.1, -20.35);
+        if (!this.heartConditionMode) {
+          this.audio.playFrontDoorKnocking(18.92, 5.1, -20.35);
+        }
         this.audio.showSubtitle(postRes.speaker, postRes.text, 5600);
         return;
       }
@@ -4957,6 +5350,7 @@ export class CheshmEngine {
       onCollectArchiveLedger: () => {
         this.archiveLedgerCollected = true;
         this.inventorySystem.collectItem('archive_ledger');
+        this.updateStudyArchiveCompleteFlag();
         this.study.collectArchiveLedger();
         this.audio.playInspectChime();
         if (this.studyScrapsCollected >= 3) {
@@ -4976,6 +5370,7 @@ export class CheshmEngine {
           Number(this.collectedScraps.scrap2) +
           Number(this.collectedScraps.scrap3);
         this.jigsawAvailableCount = STARTER_JIGSAW_PIECES + this.studyScrapsCollected;
+        this.updateStudyArchiveCompleteFlag();
         this.audio.playPaperRustle();
         if (this.studyScrapsCollected >= 3) {
           this.stageMilestoneLateLibraryPuzzle();
@@ -4994,6 +5389,8 @@ export class CheshmEngine {
       },
       onCollectHollowBook: () => {
         this.hollowBookCollected = true;
+        this.updateStudyArchiveCompleteFlag();
+        this.clearSolvedPuzzleHints('study_library');
         this.study.collectHollowBook();
         this.inventorySystem.collectItem('crimson_morse_book');
         this.pendingStudyBookCollapseSequence = true;
@@ -5006,11 +5403,12 @@ export class CheshmEngine {
 
         // Sharp mechanical shelf/book thud + subtle distant thunder rumble (jumpscare_impact.mp3 at ~0.15-0.18)
         this.audio.playWoodSlide();
-        soundManager.playWrongBookPenaltyRumble(0.15 + Math.random() * 0.03);
-
-        // Brief eerie camera twitch & slight anxiety bump while keeping the puzzle active
-        this.slamShakeTimer = Math.max(this.slamShakeTimer, 0.16);
-        this.stressLevel = Math.min(92, this.stressLevel + 4);
+        if (!this.heartConditionMode) {
+          soundManager.playWrongBookPenaltyRumble(0.15 + Math.random() * 0.03);
+          // Brief eerie camera twitch & slight anxiety bump while keeping the puzzle active
+          this.slamShakeTimer = Math.max(this.slamShakeTimer, 0.16);
+          this.stressLevel = Math.min(92, this.stressLevel + 4);
+        }
 
         const copy = COPY[this.settings.language];
         const faThoughts = [
@@ -5215,7 +5613,10 @@ export class CheshmEngine {
 
   private completeKitchenSinkKeyRetrieval() {
     this.inventorySystem.collectItem('brass_stairwell_key');
-    this.stressLevel = Math.min(100, this.stressLevel + 20);
+    this.clearSolvedPuzzleHints('kitchen_radio_clock');
+    if (!this.heartConditionMode) {
+      this.stressLevel = Math.min(100, this.stressLevel + 20);
+    }
     this.kitchenSurgeShakeTimer = 2.5;
     // Ensure Room 1 + CCTV video decode are staged before the Non-Euclidean Kitchen door opens
     this.stageMilestoneRoom1NonEuclideanLoop();
@@ -5489,40 +5890,53 @@ export class CheshmEngine {
 
     let shakeX = 0;
     let shakeY = 0;
-    if (!this.settings.reduceShake && this.stressLevel > 45 && this.phase === 'playing') {
+    if (
+      !this.heartConditionMode &&
+      !this.settings.reduceShake &&
+      this.stressLevel > 45 &&
+      this.phase === 'playing'
+    ) {
       const intensity = ((this.stressLevel - 45) / 55) * 0.007;
       shakeX = Math.sin(elapsed * 29) * intensity;
       shakeY = Math.cos(elapsed * 37) * intensity;
     }
     if (this.slamShakeTimer > 0 && this.phase === 'playing') {
       this.slamShakeTimer = Math.max(0, this.slamShakeTimer - dt);
-      const decay = this.slamShakeTimer / 0.25;
-      const slamAmp = (this.settings.reduceShake ? 0.008 : 0.024) * decay;
-      shakeX += Math.sin(elapsed * 68) * slamAmp;
-      shakeY += Math.cos(elapsed * 83) * slamAmp;
+      if (!this.heartConditionMode) {
+        const decay = this.slamShakeTimer / 0.25;
+        const slamAmp = (this.settings.reduceShake ? 0.008 : 0.024) * decay;
+        shakeX += Math.sin(elapsed * 68) * slamAmp;
+        shakeY += Math.cos(elapsed * 83) * slamAmp;
+      }
     }
     if (this.explosionShakeTimer > 0 && this.phase === 'playing') {
       this.explosionShakeTimer = Math.max(0, this.explosionShakeTimer - dt);
-      const decay = this.explosionShakeTimer / 0.45;
-      const expAmp = (this.settings.reduceShake ? 0.011 : 0.036) * decay;
-      shakeX += Math.sin(elapsed * 91) * expAmp;
-      shakeY += Math.cos(elapsed * 107) * expAmp;
+      if (!this.heartConditionMode) {
+        const decay = this.explosionShakeTimer / 0.45;
+        const expAmp = (this.settings.reduceShake ? 0.011 : 0.036) * decay;
+        shakeX += Math.sin(elapsed * 91) * expAmp;
+        shakeY += Math.cos(elapsed * 107) * expAmp;
+      }
     }
     if (this.collapseShakeTimer > 0 && this.phase === 'playing') {
       this.collapseShakeTimer = Math.max(0, this.collapseShakeTimer - dt);
-      const decay = this.collapseShakeTimer / 0.72;
-      const colAmp = (this.settings.reduceShake ? 0.012 : 0.042) * decay;
-      shakeX += Math.sin(elapsed * 82) * colAmp;
-      shakeY += Math.cos(elapsed * 97) * colAmp;
+      if (!this.heartConditionMode) {
+        const decay = this.collapseShakeTimer / 0.72;
+        const colAmp = (this.settings.reduceShake ? 0.012 : 0.042) * decay;
+        shakeX += Math.sin(elapsed * 82) * colAmp;
+        shakeY += Math.cos(elapsed * 97) * colAmp;
+      }
     }
     if (this.jumpscareShakeTimer > 0 && this.phase === 'playing') {
       this.jumpscareShakeTimer = Math.max(0, this.jumpscareShakeTimer - dt);
-      const decay = this.jumpscareShakeTimer / 0.55;
-      const jsAmp = (this.settings.reduceShake ? 0.012 : 0.048) * decay;
-      shakeX += Math.sin(elapsed * 112) * jsAmp;
-      shakeY += Math.cos(elapsed * 134) * jsAmp;
+      if (!this.heartConditionMode) {
+        const decay = this.jumpscareShakeTimer / 0.55;
+        const jsAmp = (this.settings.reduceShake ? 0.012 : 0.048) * decay;
+        shakeX += Math.sin(elapsed * 112) * jsAmp;
+        shakeY += Math.cos(elapsed * 134) * jsAmp;
+      }
     }
-    if (this.act4CameraTremor > 0.005 && this.phase === 'playing') {
+    if (!this.heartConditionMode && this.act4CameraTremor > 0.005 && this.phase === 'playing') {
       const baseAmp = this.settings.reduceShake ? 0.004 : 0.015;
       const pulse = 0.55 + 0.45 * Math.pow(Math.max(0, Math.sin(elapsed * 9.5)), 4);
       const amp = baseAmp * this.act4CameraTremor * pulse;
@@ -5729,10 +6143,12 @@ export class CheshmEngine {
       let cShakeY = 0;
       if (this.clockShakeTimer > 0) {
         this.clockShakeTimer = Math.max(0, this.clockShakeTimer - dt);
-        const decay = this.clockShakeTimer / 0.65;
-        const amp = (this.settings.reduceShake ? 0.003 : 0.011) * decay;
-        cShakeX = Math.sin(elapsed * 74) * amp;
-        cShakeY = Math.cos(elapsed * 89) * amp;
+        if (!this.heartConditionMode) {
+          const decay = this.clockShakeTimer / 0.65;
+          const amp = (this.settings.reduceShake ? 0.003 : 0.011) * decay;
+          cShakeX = Math.sin(elapsed * 74) * amp;
+          cShakeY = Math.cos(elapsed * 89) * amp;
+        }
       }
 
       this.camera.position.set(
@@ -5755,10 +6171,12 @@ export class CheshmEngine {
       let cShakeY = 0;
       if (this.clockShakeTimer > 0 && this.phase === 'playing') {
         this.clockShakeTimer = Math.max(0, this.clockShakeTimer - dt);
-        const decay = this.clockShakeTimer / 0.65;
-        const amp = (this.settings.reduceShake ? 0.004 : 0.014) * decay;
-        cShakeX += Math.sin(elapsed * 74) * amp;
-        cShakeY += Math.cos(elapsed * 89) * amp;
+        if (!this.heartConditionMode) {
+          const decay = this.clockShakeTimer / 0.65;
+          const amp = (this.settings.reduceShake ? 0.004 : 0.014) * decay;
+          cShakeX += Math.sin(elapsed * 74) * amp;
+          cShakeY += Math.cos(elapsed * 89) * amp;
+        }
       }
       if (isKitchenSinkPrying && this.phase === 'playing') {
         const sinkState = this.kitchen.sinkPuzzle.state;
@@ -5783,22 +6201,26 @@ export class CheshmEngine {
         this.pitch = THREE.MathUtils.lerp(this.pitch, targetPitch, focusAlpha);
 
         // Subtle tactile effort sway & metallic tension pulses synchronized with the 4.0s prying audio
-        const effortPulse =
-          0.4 +
-          0.6 * Math.pow(Math.max(0, Math.sin(sinkState.pryingElapsed * 5.2)), 2) +
-          (pNorm > 0.72 ? (pNorm - 0.72) * 1.4 : 0);
-        const swayAmp = (this.settings.reduceShake ? 0.0025 : 0.0075) * effortPulse;
-        cShakeX +=
-          Math.sin(elapsed * 18.5) * swayAmp + Math.cos(elapsed * 43.0) * (swayAmp * 0.45);
-        cShakeY +=
-          Math.cos(elapsed * 23.0) * swayAmp + Math.sin(elapsed * 51.0) * (swayAmp * 0.45);
+        if (!this.heartConditionMode) {
+          const effortPulse =
+            0.4 +
+            0.6 * Math.pow(Math.max(0, Math.sin(sinkState.pryingElapsed * 5.2)), 2) +
+            (pNorm > 0.72 ? (pNorm - 0.72) * 1.4 : 0);
+          const swayAmp = (this.settings.reduceShake ? 0.0025 : 0.0075) * effortPulse;
+          cShakeX +=
+            Math.sin(elapsed * 18.5) * swayAmp + Math.cos(elapsed * 43.0) * (swayAmp * 0.45);
+          cShakeY +=
+            Math.cos(elapsed * 23.0) * swayAmp + Math.sin(elapsed * 51.0) * (swayAmp * 0.45);
+        }
       }
       if (this.kitchenSurgeShakeTimer > 0 && this.phase === 'playing') {
         this.kitchenSurgeShakeTimer = Math.max(0, this.kitchenSurgeShakeTimer - dt);
-        const decay = this.kitchenSurgeShakeTimer / 2.5;
-        const amp = (this.settings.reduceShake ? 0.006 : 0.024) * (0.35 + decay * 0.65);
-        cShakeX += Math.sin(elapsed * 67) * amp;
-        cShakeY += Math.cos(elapsed * 83) * amp;
+        if (!this.heartConditionMode) {
+          const decay = this.kitchenSurgeShakeTimer / 2.5;
+          const amp = (this.settings.reduceShake ? 0.006 : 0.024) * (0.35 + decay * 0.65);
+          cShakeX += Math.sin(elapsed * 67) * amp;
+          cShakeY += Math.cos(elapsed * 83) * amp;
+        }
         if (this.kitchenSurgeShakeTimer <= 0 && !this.kitchenSurgeSaved) {
           this.kitchenSurgeSaved = true;
           this.triggerCheckpointSave(
@@ -5889,6 +6311,28 @@ export class CheshmEngine {
         this.playerPos.z,
       );
       this.camera.rotation.set(this.pitch, this.yaw, 0, 'YXZ');
+
+      const canFocusZoom =
+        this.phase === 'playing' &&
+        !this.inventorySystem.isOpen &&
+        !this.climaxLookBlocked &&
+        !this.endingCameraOverride &&
+        !isKitchenSinkPrying &&
+        !this.act4PlayerSeated;
+      const wantsFocusZoom =
+        canFocusZoom &&
+        (this.isRightMouseZoomHeld ||
+          this.isTouchFocusZoomToggled ||
+          isActionKeyPressed(this.keys, this.keybinds, 'focusZoom'));
+      if (!canFocusZoom) {
+        this.isRightMouseZoomHeld = false;
+        this.isTouchFocusZoomToggled = false;
+      }
+      this.playerController.updateFocusZoomFov(this.camera, wantsFocusZoom, dt, 60, 32);
+      if (wantsFocusZoom !== this.isFocusZoomed) {
+        this.isFocusZoomed = wantsFocusZoom;
+        this.pushHudSnapshot(true);
+      }
     }
 
     this.audio.syncListener(this.camera.position, this.yaw);
@@ -6000,12 +6444,14 @@ export class CheshmEngine {
     // Visual 28-book shelf avalanche without procedural book-thud audio;
     // pair with loud 3D HRTF /audio/library_books_fall.mp3 anchored on the bookshelves with smooth fade-out.
     this.study.triggerBookCollapse();
-    soundManager.playLibraryBooksCollapse(this.study.bookshelfAudioAnchor, {
-      peakVolume: 0.9,
-      fadeOutSec: 1.5,
-    });
-    this.collapseShakeTimer = 0.72;
-    this.stressLevel = Math.min(98, Math.max(84, this.stressLevel + 32));
+    if (!this.heartConditionMode) {
+      soundManager.playLibraryBooksCollapse(this.study.bookshelfAudioAnchor, {
+        peakVolume: 0.9,
+        fadeOutSec: 1.5,
+      });
+      this.collapseShakeTimer = 0.72;
+      this.stressLevel = Math.min(98, Math.max(84, this.stressLevel + 32));
+    }
     // Milestone 5: Library Books Fall -> pre-stage return Hallway behind Study door
     this.stageMilestoneLibraryBooksFall();
     this.triggerCheckpointSave(
@@ -6022,10 +6468,14 @@ export class CheshmEngine {
     const closed = this.room.closeStudyDoor(true, false);
     if (!closed) return false;
     this.studyDoorAutoClosed = true;
-    this.slamShakeTimer = 0.22;
-    this.stressLevel = Math.min(96, this.stressLevel + 10);
-    // Use existing heavy wooden door-closing spatial SFX at the Study entrance door
-    this.audio.playDoorSlamLock(-1.18, 1.55, -9.0);
+    if (!this.heartConditionMode) {
+      this.slamShakeTimer = 0.22;
+      this.stressLevel = Math.min(96, this.stressLevel + 10);
+      // Use existing heavy wooden door-closing spatial SFX at the Study entrance door
+      this.audio.playDoorSlamLock(-1.18, 1.55, -9.0);
+    } else {
+      this.audio.playDialClick();
+    }
     this.resolveCollisions(this.playerPos);
     this.pushHudSnapshot(true);
     return true;
@@ -6037,10 +6487,14 @@ export class CheshmEngine {
     this.inStudy = false;
     this.audio.stopStudyAmbient(true, 1.2);
     const wasOpen = this.room.closeStudyDoor(true, true);
-    this.slamShakeTimer = 0.24;
-    this.stressLevel = Math.min(96, this.stressLevel + 10);
-    // Use existing heavy wooden door-closing spatial SFX at the Study entrance door
-    this.audio.playDoorSlamLock(-1.18, 1.55, -9.0);
+    if (!this.heartConditionMode) {
+      this.slamShakeTimer = 0.24;
+      this.stressLevel = Math.min(96, this.stressLevel + 10);
+      // Use existing heavy wooden door-closing spatial SFX at the Study entrance door
+      this.audio.playDoorSlamLock(-1.18, 1.55, -9.0);
+    } else {
+      this.audio.playDialClick();
+    }
     this.resolveCollisions(this.playerPos);
     if (!wasOpen) {
       this.zoneManager.disposeZone('study', { keepLightsParked: true, batchSize: 5 });
@@ -6054,10 +6508,14 @@ export class CheshmEngine {
     if (this.hallwaySlamTriggered) return;
     this.hallwaySlamTriggered = true;
     this.doorWideOpen = false;
-    this.slamShakeTimer = 0.25;
-    this.stressLevel = Math.min(96, this.stressLevel + 15);
     this.room.slamExitDoor();
-    this.audio.playDoorSlamLock(0, 1.6, -6.0);
+    if (!this.heartConditionMode) {
+      this.slamShakeTimer = 0.25;
+      this.stressLevel = Math.min(96, this.stressLevel + 15);
+      this.audio.playDoorSlamLock(0, 1.6, -6.0);
+    } else {
+      this.audio.playDialClick();
+    }
     // Ensure exitDoorBlocker keeps player safely on the hallway side (-Z) while the door slams shut
     this.resolveCollisions(this.playerPos);
     this.triggerCheckpointSave(
@@ -6117,7 +6575,9 @@ export class CheshmEngine {
         this.room.setRoomBlackout(true);
         this.room.setCurtainsClosed(true);
         this.lantern.setBlackout(true);
-        this.audio.playBlackoutSnap();
+        if (!this.heartConditionMode) {
+          this.audio.playBlackoutSnap();
+        }
       }
       return;
     }
@@ -6127,7 +6587,7 @@ export class CheshmEngine {
 
       if (this.blackoutStage === 'waiting_gaze' || this.blackoutStage === 'mirror_stare') {
         // Illuminate ONLY the Covered Mirror with soft eerie cold light and drop the cloth
-        const flicker = 0.9 + Math.sin(elapsed * 22) * 0.1;
+        const flicker = this.heartConditionMode ? 1.0 : 0.9 + Math.sin(elapsed * 22) * 0.1;
         const ramp = Math.min(1, this.blackoutTotalTimer / 0.45);
         this.room.setMirrorSpotIntensity(14.5 * ramp * flicker);
 
@@ -6157,16 +6617,21 @@ export class CheshmEngine {
 
         // Hold the Old Man staring back inside the mirror for 1.2 seconds
         if (this.blackoutStage === 'mirror_stare' && this.climaxTimer >= 1.2) {
-          this.blackoutStage = 'jumpscare';
-          this.climaxTimer = 0;
-
-          // Lunge the exact 3D Old Man straight into the player's face for 0.5 seconds
           this.room.setMirrorVultureOpacity(0);
           this.room.setMirrorSpotIntensity(0);
+          this.stageMilestoneMirrorJumpscare();
+
+          if (this.heartConditionMode) {
+            this.oldManRig.setMirrorReveal(null, false, 0);
+            this.completeMirrorClimaxTransition();
+            return;
+          }
+
+          this.blackoutStage = 'jumpscare';
+          this.climaxTimer = 0;
+          // Lunge the exact 3D Old Man straight into the player's face for 0.5 seconds
           this.oldManRig.setActive(true);
           this.audio.playMirrorJumpscare();
-          // Milestone 2: Mirror Jumpscare Triggered -> finish Hallway staging + begin Library staging
-          this.stageMilestoneMirrorJumpscare();
           this.stressLevel = 92;
           this.pushHudSnapshot(true);
         }
@@ -6174,40 +6639,45 @@ export class CheshmEngine {
       }
 
       if (this.blackoutStage === 'jumpscare') {
-        this.oldManRig.update(this.climaxTimer, dt);
+        if (!this.heartConditionMode) {
+          this.oldManRig.update(this.climaxTimer, dt);
+        }
         if (this.climaxTimer >= 0.5) {
-          // Snap back to normal lighting, lantern flame on, and exit door unlocked & slightly ajar
-          this.climaxState = 'done';
-          this.oldManRig.setActive(false);
-          this.room.setMirrorSpotIntensity(0);
-          this.room.setMirrorVultureOpacity(0);
-          this.room.setRoomBlackout(false);
-          this.room.setCurtainsClosed(false);
-          this.scene.environmentIntensity = 0.04;
-          this.applyBrightnessCalibration(this.settings.brightnessCalibration);
-          this.lantern.setBlackout(false);
-
-          this.doorUnlocked = true;
-          this.room.setDoorAjar(true);
-          this.zoneManager.setZoneActive('hallway', true);
-          this.room.setHallwayVisible(true);
-          const ajarDoorMesh = getLivingRoomHallwayDoorMesh(this.room.livingRoomGroup);
-          if (ajarDoorMesh) {
-            soundManager.playDoorOpen(ajarDoorMesh);
-          }
-          void playVoiceCue('mom_act2_mirror_shatter', {
-            queue: !this.doorNarratorAudioDone,
-          });
-          this.triggerCheckpointSave(
-            1,
-            'act1_mirror_climax_done',
-            'پرده ۱ — گشوده شدن درِ راهرو',
-            'Act 1 — Hallway Door Unlocked',
-          );
-          this.pushHudSnapshot(true);
+          this.completeMirrorClimaxTransition();
         }
       }
     }
+  }
+
+  private completeMirrorClimaxTransition() {
+    this.climaxState = 'done';
+    this.oldManRig.setActive(false);
+    this.room.setMirrorSpotIntensity(0);
+    this.room.setMirrorVultureOpacity(0);
+    this.room.setRoomBlackout(false);
+    this.room.setCurtainsClosed(false);
+    this.scene.environmentIntensity = 0.04;
+    this.applyBrightnessCalibration(this.settings.brightnessCalibration);
+    this.lantern.setBlackout(false);
+
+    this.doorUnlocked = true;
+    this.room.setDoorAjar(true);
+    this.zoneManager.setZoneActive('hallway', true);
+    this.room.setHallwayVisible(true);
+    const ajarDoorMesh = getLivingRoomHallwayDoorMesh(this.room.livingRoomGroup);
+    if (ajarDoorMesh) {
+      soundManager.playDoorOpen(ajarDoorMesh);
+    }
+    void playVoiceCue('mom_act2_mirror_shatter', {
+      queue: !this.doorNarratorAudioDone,
+    });
+    this.triggerCheckpointSave(
+      1,
+      'act1_mirror_climax_done',
+      'پرده ۱ — گشوده شدن درِ راهرو',
+      'Act 1 — Hallway Door Unlocked',
+    );
+    this.pushHudSnapshot(true);
   }
 
   // --- Part 2 Predictive Streaming: 360° Inspectables & Act 1 / Act 2 Story Milestone Hooks ---
@@ -7035,7 +7505,11 @@ export class CheshmEngine {
       return;
     }
     if (this.phase !== 'playing') return;
-    if (this.climaxState === 'blackout' && this.blackoutStage === 'jumpscare') {
+    if (
+      !this.heartConditionMode &&
+      this.climaxState === 'blackout' &&
+      this.blackoutStage === 'jumpscare'
+    ) {
       this.stressLevel = Math.max(this.stressLevel, 92);
       return;
     }
@@ -7312,6 +7786,20 @@ export class CheshmEngine {
       jigsawSelectedPiece: this.jigsawSelectedPiece,
       hollowBookCollected: this.hollowBookCollected,
       isCrouching: this.isCrouching,
+      isFocusZoomed: this.isFocusZoomed,
+      inspectZoom: Number((this.inspectStage?.getZoom() ?? 1).toFixed(2)),
+      caseObjective: resolveCaseObjectiveStage({
+        inStudy: this.inStudy,
+        inKitchen: this.inKitchen,
+        inHallway: this.inHallway || this.inPostBedroomHallway,
+        inBedroom: this.inBedroom || this.previousZonesUnloaded,
+        doorUnlocked: this.doorUnlocked,
+        doorWideOpen: this.doorWideOpen,
+        jigsawSolved: this.jigsawSolved,
+        kitchenUnlocked: this.inventorySystem.isKitchenDoorUnlocked(),
+        stairwellUnlocked: this.stairwell?.isStairwellDoorUnlocked() ?? false,
+        inStairwellOrUpper: this.inStairwell || this.playerPos.y > 2.2,
+      }),
       boxUnlocked: this.boxUnlocked,
       lanternAssembled: this.inventorySystem.lanternAssembled,
       hoveredProp: formattedHoveredProp,
@@ -7327,6 +7815,10 @@ export class CheshmEngine {
               .filter((item) => !this.droppedClimaxItemIds.has(item.id)) ?? [])),
       ],
       inventoryOpen: this.inventorySystem.isOpen,
+      autoSelectInventoryItemId: this.autoSelectInventoryItemId,
+      activeHintStatus: this.hintSystem.getActiveStatus(
+        this.buildHintDetectionContext(),
+      ),
       activeInspection: this.activeInspection ? { ...this.activeInspection } : null,
       endingFade: this.endingFade,
       endingChoiceVisible:
@@ -7339,19 +7831,27 @@ export class CheshmEngine {
         ? { ...this.graphicsApplyProgress }
         : null,
       lowFpsNotice: this.lowFpsNoticeTimer > 0,
+      hintsEnabled: this.hintsEnabled,
+      heartConditionMode: this.heartConditionMode,
     });
   }
 
-  private buildEndingRunStats() {
+  private buildEndingRunStats(): EndingRunStats {
+    this.updateStudyArchiveCompleteFlag();
     const uniqueClues = new Set<string>([
       ...this.cluesRead,
-      ...this.buildCollectedInventoryIds(),
+      ...this.buildCollectedInventoryIds().filter((id) => !isHintItemId(id)),
     ]);
     return {
-      playTimeSeconds: Math.max(1, Math.round(this.runPlayTimeSeconds)),
+      playTimeSeconds: Math.max(1, Math.round(this.getTotalPlayTimeSeconds())),
       cluesCount: uniqueClues.size,
       puzzlesSolvedCount: this.buildSolvedPuzzlesList().length,
       wrongAttempts: this.runWrongAttempts,
+      totalHintsUsed: this.hintSystem.getTotalHintsUsed(),
+      hintsEnabled: this.hintsEnabled,
+      heartConditionMode: this.heartConditionMode,
+      studyAllDocumentsCollected: this.studyArchiveComplete,
+      chessSolved: this.chessCheckmateTriggered,
     };
   }
 
@@ -7444,7 +7944,11 @@ export class CheshmEngine {
     }
     this.postBedroomHallwayMounted = true;
     if (!this.postBedroomHallway) {
-      this.postBedroomHallway = buildPostBedroomStraightHallway();
+      const hallwayAnisotropy = Math.min(
+        this.renderer.capabilities.getMaxAnisotropy(),
+        GRAPHICS_TIER_PROFILES[this.resolvedQuality].anisotropy,
+      );
+      this.postBedroomHallway = buildPostBedroomStraightHallway(hallwayAnisotropy);
       this.postBedroomHallway.setGraphicsQuality?.(this.resolvedQuality);
       this.scene.add(this.postBedroomHallway.hallwayGroup);
       this.zoneManager.registerZone({
@@ -7570,7 +8074,7 @@ export class CheshmEngine {
         this.phase === 'jigsaw' ||
         this.phase === 'clock'
       ) {
-        this.runPlayTimeSeconds += dt;
+        this.currentSessionElapsedSeconds += dt;
       }
 
       if (this.savingIndicatorTimer > 0) {
@@ -7649,7 +8153,7 @@ export class CheshmEngine {
       }
       this.checkSmellZones();
       this.updateStress(dt);
-      if (this.phase === 'playing' && this.act4CameraTremor > 0.5) {
+      if (this.phase === 'playing' && !this.heartConditionMode && this.act4CameraTremor > 0.5) {
         this.act4FloorThumpTimer -= dt;
         if (this.act4FloorThumpTimer <= 0) {
           this.act4FloorThumpTimer = 0.44;
@@ -7762,6 +8266,7 @@ export class CheshmEngine {
     window.removeEventListener('resize', this.handleResize);
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);
+    window.removeEventListener('blur', this.handleWindowBlur);
     window.removeEventListener(KEYBINDS_CHANGED_EVENT, this.handleKeybindsChanged);
     window.removeEventListener('storage', this.handleStorageChanged);
     window.removeEventListener(

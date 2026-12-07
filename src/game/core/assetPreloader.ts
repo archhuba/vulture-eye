@@ -18,6 +18,16 @@ export const PUZZLE_CANVAS_IMAGE_URLS = [
   '/images/canvas_4.webp',
 ] as const;
 
+export const HALLWAY_PAINTING_IMAGE_URLS = [
+  '/images/painting_family_portrait.webp',
+  '/images/painting_decrepit_mansion.webp',
+  '/images/painting_oldman_reflection.webp',
+  '/images/painting_still_life_lanterns.webp',
+  '/images/painting_veranda_shadow.webp',
+  '/images/painting_journey_forest.webp',
+  '/images/painting_twisted_roots.webp',
+] as const;
+
 export const MIRROR_ENDING_REFLECTION_URLS = [
   MIRROR_ENDING_REFLECTION_URL,
 ] as const;
@@ -40,6 +50,15 @@ export const FULL_ASSET_MANIFEST: readonly PreloadAssetEntry[] = [
   { url: '/images/canvas_2.webp', expectedBytes: 227_322, category: 'image' },
   { url: '/images/canvas_3.webp', expectedBytes: 234_288, category: 'image' },
   { url: '/images/canvas_4.webp', expectedBytes: 258_538, category: 'image' },
+
+  // Regular Hallway & Long Hallway decorative oil paintings
+  { url: '/images/painting_family_portrait.webp', expectedBytes: 235_160, category: 'image' },
+  { url: '/images/painting_decrepit_mansion.webp', expectedBytes: 247_834, category: 'image' },
+  { url: '/images/painting_oldman_reflection.webp', expectedBytes: 247_890, category: 'image' },
+  { url: '/images/painting_still_life_lanterns.webp', expectedBytes: 336_788, category: 'image' },
+  { url: '/images/painting_veranda_shadow.webp', expectedBytes: 360_294, category: 'image' },
+  { url: '/images/painting_journey_forest.webp', expectedBytes: 394_084, category: 'image' },
+  { url: '/images/painting_twisted_roots.webp', expectedBytes: 233_868, category: 'image' },
 
   // Video assets
   { url: '/video/old_man_cctv.mp4', expectedBytes: 1_142_610, category: 'video' },
@@ -96,7 +115,7 @@ export const FULL_ASSET_MANIFEST: readonly PreloadAssetEntry[] = [
   { url: '/audio/voice/mom/mom_act3_door_plea.mp3', expectedBytes: 212_784, category: 'voice' },
   { url: '/audio/voice/mom/mom_act4_police_whisper.mp3', expectedBytes: 204_425, category: 'voice' },
   { url: '/audio/voice/mom/mom_ending1_awakening.mp3', expectedBytes: 133_372, category: 'voice' },
-  { url: '/audio/voice/mom/mom_act4_look_mirror.mp3', expectedBytes: 0, category: 'voice', optional: true },
+  { url: '/audio/voice/mom/mom_mirror_look.mp3', expectedBytes: 105_871, category: 'voice' },
 
   // Voice Dialogue - Narrator (/audio/voice/narrator/)
   { url: '/audio/voice/narrator/narrator_act1_intro.mp3', expectedBytes: 665_434, category: 'voice' },
@@ -107,7 +126,9 @@ export const FULL_ASSET_MANIFEST: readonly PreloadAssetEntry[] = [
   { url: '/audio/voice/narrator/narrator_act3_4am.mp3', expectedBytes: 348_621, category: 'voice' },
   { url: '/audio/voice/narrator/narrator_act3_hide_body.mp3', expectedBytes: 741_502, category: 'voice' },
   { url: '/audio/voice/narrator/narrator_act4_madness_peak.mp3', expectedBytes: 639_102, category: 'voice' },
-  { url: '/audio/voice/narrator/narrator_act4_welcome.mp3', expectedBytes: 508_281, category: 'voice' },
+  { url: '/audio/voice/narrator/narrator_scream_reply.mp3', expectedBytes: 117_220, category: 'voice' },
+  { url: '/audio/voice/narrator/narrator_oldman_reply.mp3', expectedBytes: 57_762, category: 'voice' },
+  { url: '/audio/voice/narrator/narrator_invite_in_short.mp3', expectedBytes: 80_927, category: 'voice' },
   { url: '/audio/voice/narrator/narrator_ending1_confession.mp3', expectedBytes: 258_341, category: 'voice' },
   { url: '/audio/voice/narrator/narrator_ending2_denial.mp3', expectedBytes: 262_103, category: 'voice' },
   { url: '/audio/voice/narrator/narrator_act1_kitchen_loop.mp3', expectedBytes: 0, category: 'voice', optional: true },
@@ -116,6 +137,8 @@ export const FULL_ASSET_MANIFEST: readonly PreloadAssetEntry[] = [
   // Voice Dialogue - Police Officer (/audio/voice/officer/)
   { url: '/audio/voice/officer/officer_act3_door_knock.mp3', expectedBytes: 181_334, category: 'voice' },
   { url: '/audio/voice/officer/officer_act4_whisper.mp3', expectedBytes: 123_675, category: 'voice' },
+  { url: '/audio/voice/officer/officer_scream_question.mp3', expectedBytes: 21_963, category: 'voice' },
+  { url: '/audio/voice/officer/officer_oldman_question.mp3', expectedBytes: 33_631, category: 'voice' },
 
   // Voice Dialogue - Old Man (/audio/voice/old_man/)
   { url: '/audio/voice/old_man/old_man_bed_creak.mp3', expectedBytes: 185_174, category: 'voice' },
@@ -157,6 +180,10 @@ const mirrorReadyListeners = new Set<(img: HTMLImageElement) => void>();
 // Act 1 4-canvas puzzle artwork singletons
 const preloadedPuzzleCanvasImages = new Map<string, HTMLImageElement>();
 let puzzleCanvasPreloadPromise: Promise<void> | null = null;
+
+// Decorative hallway oil paintings singletons
+const preloadedHallwayPaintingImages = new Map<string, HTMLImageElement>();
+let hallwayPaintingPreloadPromise: Promise<void> | null = null;
 
 // Rolling 3-second throughput window
 interface ThroughputSample {
@@ -732,10 +759,11 @@ export function startFullAssetPreload(): Promise<AssetPreloadSnapshot> {
     }
     await Promise.all(workers);
 
-    // Prepare the Mirror Ending Reflection & Act 1 4-canvas HTMLImageElements from cached Blob URLs
+    // Prepare the Mirror Ending Reflection, Act 1 4-canvas, and Hallway painting HTMLImageElements from cached Blob URLs
     await Promise.all([
       preloadMirrorEndingReflectionImage(),
       preloadPuzzleCanvasImages(),
+      preloadHallwayPaintingImages(),
     ]);
 
     // Run registered post-download tasks (e.g. upfront decoding of < 400KB SFX and voice lines)
@@ -873,4 +901,35 @@ export function preloadPuzzleCanvasImages(): Promise<void> {
 
 export function getPreloadedPuzzleCanvasImage(url: string): HTMLImageElement | null {
   return preloadedPuzzleCanvasImages.get(url) ?? null;
+}
+
+export function preloadHallwayPaintingImages(): Promise<void> {
+  if (hallwayPaintingPreloadPromise) {
+    return hallwayPaintingPreloadPromise;
+  }
+
+  hallwayPaintingPreloadPromise = Promise.all(
+    HALLWAY_PAINTING_IMAGE_URLS.map(async (url) => {
+      if (preloadedHallwayPaintingImages.has(url)) return;
+      const blobUrl = getCachedAssetBlobUrl(url);
+      const targetSrc = blobUrl ?? url;
+      const loaded = await loadImageElement(targetSrc);
+      if (loaded) {
+        if (typeof loaded.decode === 'function') {
+          try {
+            await loaded.decode();
+          } catch {
+            // Ignore decode error if onload succeeded
+          }
+        }
+        preloadedHallwayPaintingImages.set(url, loaded);
+      }
+    }),
+  ).then(() => undefined);
+
+  return hallwayPaintingPreloadPromise;
+}
+
+export function getPreloadedHallwayPaintingImage(url: string): HTMLImageElement | null {
+  return preloadedHallwayPaintingImages.get(url) ?? null;
 }

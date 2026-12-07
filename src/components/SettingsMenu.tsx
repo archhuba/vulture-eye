@@ -1,8 +1,10 @@
 import React, { useEffect, useState } from 'react';
+import { Lightbulb } from 'lucide-react';
 import { KeybindRemapperList } from './KeybindRemapperList';
-import { resetKeybinds } from '../game/core/keybinds';
+import { formatKeyCodeLabel, resetKeybinds, useKeybinds } from '../game/core/keybinds';
 import { COPY } from '../game/localization';
 import type {
+  ActiveHintStatus,
   GraphicsApplyProgress,
   GraphicsQuality,
   ResolvedGraphicsQuality,
@@ -36,6 +38,10 @@ export interface SettingsMenuProps {
   onBack: () => void;
   onReset?: () => void;
   onQuitToMainMenu?: () => void;
+  activeHintStatus?: ActiveHintStatus;
+  hintShortcutLabel?: string;
+  onRequestHint?: () => void;
+  currentObjective?: string;
   resolvedGraphicsQuality?: ResolvedGraphicsQuality;
   graphicsApplyProgress?: GraphicsApplyProgress | null;
 }
@@ -68,10 +74,15 @@ export const SettingsMenu: React.FC<SettingsMenuProps> = ({
   onBack,
   onReset,
   onQuitToMainMenu,
+  activeHintStatus,
+  hintShortcutLabel,
+  onRequestHint,
+  currentObjective,
   resolvedGraphicsQuality,
   graphicsApplyProgress,
 }) => {
   const [activeTab, setActiveTab] = useState<TabId>('graphics');
+  const keybinds = useKeybinds();
 
   // ESC shortcut for Back / Resume
   useEffect(() => {
@@ -88,7 +99,18 @@ export const SettingsMenu: React.FC<SettingsMenuProps> = ({
   const isFa = value.language === 'fa';
   const t = (fa: string, en: string) => (isFa ? fa : en);
   const graphicsCopy = COPY[value.language].graphics;
+  const hintsCopy = COPY[value.language].hints;
   const isApplyingGraphics = Boolean(graphicsApplyProgress?.active);
+  const toDisplayDigits = (n: number) =>
+    isFa ? String(n).replace(/\d/g, (d) => '۰۱۲۳۴۵۶۷۸۹'[Number(d)] ?? d) : String(n);
+  const hasActivePuzzle = Boolean(activeHintStatus?.puzzleId);
+  const resolvedHintShortcutLabel =
+    hintShortcutLabel ?? formatKeyCodeLabel(keybinds.requestHint, value.language);
+  const hintButtonLabel = !hasActivePuzzle
+    ? hintsCopy.pauseButtonNoneLabel
+    : activeHintStatus?.canAdvance
+      ? `${hintsCopy.pauseButtonLabel} (${toDisplayDigits(activeHintStatus.currentLevel)}/${toDisplayDigits(activeHintStatus.maxLevel)})`
+      : `${hintsCopy.pauseButtonMaxLabel} (${toDisplayDigits(activeHintStatus?.currentLevel ?? 0)}/${toDisplayDigits(activeHintStatus?.maxLevel ?? 0)})`;
 
   const patch = (partial: Partial<SettingsState>) =>
     onChange({ ...value, ...partial });
@@ -173,6 +195,11 @@ export const SettingsMenu: React.FC<SettingsMenuProps> = ({
 
       {/* Compact Centered Container — Zero Boxy Borders */}
       <div className="my-auto max-h-[90dvh] w-full max-w-[92vw] overflow-y-auto px-2 sm:max-w-3xl sm:px-6 [@media(max-height:520px)]:py-1">
+        {mode === 'pause' && currentObjective && (
+          <p className="mb-2.5 truncate text-center text-xs tracking-wide text-[#BDB4A6]/80 sm:text-[13px] [@media(max-height:520px)]:mb-1 [@media(max-height:520px)]:text-[11px]">
+            {currentObjective}
+          </p>
+        )}
         {/* Softly Glowing Minimal Title */}
         <h1 className="mb-8 text-center text-2xl font-semibold tracking-wide text-[#efe9df] drop-shadow-[0_0_18px_rgba(235,220,200,0.45)] sm:text-3xl [@media(max-height:520px)]:mb-2.5 [@media(max-height:520px)]:text-xl">
           {t('تنظیمات', 'Settings')}
@@ -355,6 +382,31 @@ export const SettingsMenu: React.FC<SettingsMenuProps> = ({
           >
             {mode === 'pause' ? t('ادامه بازی', 'Resume') : t('بازگشت', 'Back')}
           </button>
+          {mode === 'pause' && onRequestHint && (
+            <button
+              type="button"
+              disabled={!hasActivePuzzle}
+              onClick={onRequestHint}
+              className={`inline-flex min-w-[152px] items-center justify-center gap-2 whitespace-nowrap border px-5 py-1.5 text-xs font-semibold transition [@media(max-height:520px)]:py-1 ${
+                hasActivePuzzle
+                  ? 'cursor-pointer border-[#e3ae5c]/70 bg-amber-500/12 text-[#f4d398] hover:border-[#f0c57b] hover:bg-amber-500/22 hover:text-[#fff1d4]'
+                  : 'cursor-not-allowed border-[#c8bfae]/15 bg-black/20 text-[#7d766b]'
+              }`}
+            >
+              <Lightbulb className="h-3.5 w-3.5 shrink-0" />
+              <span>{hintButtonLabel}</span>
+              <span
+                dir="ltr"
+                className={`border px-1.5 py-0.5 font-mono text-[10px] leading-none ${
+                  hasActivePuzzle
+                    ? 'border-[#e3ae5c]/45 bg-black/45 text-[#e3ae5c]'
+                    : 'border-[#c8bfae]/15 bg-black/30 text-[#7d766b]'
+                }`}
+              >
+                [{resolvedHintShortcutLabel}]
+              </span>
+            </button>
+          )}
           <button
             type="button"
             onClick={handleReset}

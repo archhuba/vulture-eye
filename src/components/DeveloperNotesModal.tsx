@@ -32,7 +32,7 @@ export const DEVELOPER_NOTES_CONTENT: Record<Language, DeveloperNotesLocaleConte
         id: 'intro',
         paragraphs: [
           'درود؛\nخیلی خوشحالم که اینجا هستید و این تجربه را با من شریک می‌شوید.',
-          'این بازی حاصل ۵ روز تلاش بی‌وقفه است؛ ۵ روزی که نه آفتاب دیدم و نه مهتاب، و حتی در مسیر مترو و زیر باران هم با گوشی در حال کدنویسی، طراحی و پیش بردن جزئیات آن بودم. با وجود زمان بسیار محدود، تمام تلاشم را کردم تا ایده‌هایم را به بهترین شکل ممکن پیاده کنم. اگر در طول بازی با باگ یا نقص کوچکی روبه‌رو شدید، پیشاپیش به بزرگی خودتان ببخشید.',
+          'این بازی حاصل ۵ روز تلاش بی‌وقفه است؛ ۵ روزی که نه آفتاب دیدم و نه مهتاب، و حتی در مسیر مترو و زیر باران هم با گوشی در حال کدنویسی، طراحی و پیش بردن جزئیات آن بودم. به دلیل محدودیت شدید زمان، تمامی دیالوگ‌ها و دوبله‌های بازی با گوشی موبایل و با عجله ضبط شده‌اند؛ بنابراین اگر کیفیت صداها ایده‌آل نیست، سر همین موضوع بوده و پیشاپیش از شما بابت این مورد و هر باگ یا نقص کوچکی که ممکن است در طول بازی ببینید، عذرخواهی می‌کنم.',
         ],
       },
       {
@@ -49,27 +49,37 @@ export const DEVELOPER_NOTES_CONTENT: Record<Language, DeveloperNotesLocaleConte
           {
             label: 'موتور بازی سه‌بعدی تحت وب (Three.js + React + TypeScript):',
             detail:
-              'طراحی و پیاده‌سازی کامل محیط‌های سه‌بعدی، نورپردازی اتمسفریک و کنترل اول‌شخص.',
+              'طراحی و پیاده‌سازی کامل محیط‌های سه‌بعدی، نورپردازی اتمسفریک، تابلوهای هنری و فضاسازی روایی همراه با کنترل اول‌شخص.',
           },
           {
             label: 'سیستم بررسی اشیا در نمای ۳۶۰ درجه (360° Inspection & Interaction):',
             detail:
-              'امکان برداشتن، چرخاندن و بررسی دقیق سرنخ‌ها و اشیا (مثل کتاب بازشونده، کاغذها و کلیدها) در فضای سه‌بعدی.',
+              'امکان برداشتن، چرخاندن و بررسی دقیق سرنخ‌ها و اشیا در فضای سه‌بعدی به همراه قابلیت زوم سه‌مرحله‌ای برای مطالعه راحت‌تر جزئیات.',
           },
           {
-            label: 'معماهای چندلایه و روایت‌محور:',
+            label: 'معماهای چندلایه و محیطی (Environmental & Logic Puzzles):',
             detail:
-              'طراحی مکانیزم‌های اختصاصی از جمله پازل چرخش لوح‌های سنگی باستانی، رمزگشایی کد مورس روی رادیو، تنظیم ساعت دیواری، باز کردن درهای قفل‌شده و سیستم بازجویی نهایی.',
+              'طراحی مکانیزم‌های تعاملی و رمزگشایی‌های متنوع که با پیشروی در داستان و کشف سرنخ‌های محیطی حل می‌شوند.',
+          },
+          {
+            label: 'سیستم راهنمای هوشمند و پویا (Progressive Hint System):',
+            detail:
+              'ارائه راهنماهای تصویری مرحله‌به‌مرحله متناسب با پیشرفت بازیکن (با قابلیت فعال یا غیرفعال کردن کامل راهنما در ابتدای بازی برای تجربه چالشی‌تر).',
+          },
+          {
+            label: 'حالت ویژه سلامت و دسترسی‌پذیری (Heart-Safe Mode):',
+            detail:
+              'امکان غیرفعال کردن جامپ‌اسکیرها و شوک‌های ناگهانی برای بازیکنانی که ناراحتی قلبی یا حساسیت دارند.',
           },
           {
             label: 'سیستم صوتی سه‌بعدی و فضایی (3D Positional Audio):',
             detail:
-              'پردازش دقیق افکت‌های صوتی و پخش جهت‌دار صداها در محیط بر اساس فاصله و زاویه دید بازیکن.',
+              'پردازش دقیق افکت‌های صوتی و پخش جهت‌دار صدای شخصیت‌ها و محیط بر اساس فاصله و زاویه دید بازیکن.',
           },
           {
             label: 'دوبله اختصاصی و موسیقی شخصی‌سازی‌شده (بدون دخالت AI):',
             detail:
-              'صداگذاری و اجرای دیالوگ‌ها، همراه با انتخاب و تنظیم موسیقی متن کاملاً انسانی و متناسب با اتمسفر بازی.',
+              'صداگذاری و اجرای دیالوگ‌ها، همراه با آهنگسازی و تنظیم موسیقی متن کاملاً انسانی و متناسب با اتمسفر بازی.',
           },
           {
             label: 'مدل‌سازی و ساخت اختصاصی دارایی‌های سه‌بعدی:',
@@ -83,12 +93,12 @@ export const DEVELOPER_NOTES_CONTENT: Record<Language, DeveloperNotesLocaleConte
           {
             label: 'سیستم دفترچه یادداشت، اینونتوری و ذخیره خودکار:',
             detail:
-              'مدیریت سرنخ‌ها، مدارک، وضعیت پیشرفت مراحل و پشتیبانی کامل از دو زبان فارسی و انگلیسی.',
+              'مدیریت سرنخ‌ها، مدارک، ثبت دقیق زمان کل بازی در ذخیره‌سازی‌ها، تنظیمات کامل کلیدهای میانبر و پشتیبانی کامل از دو زبان فارسی و انگلیسی.',
           },
           {
             label: 'اتصال به پردازش لبه و هوش مصنوعی ابر آروان (Edge & AIaaS):',
             detail:
-              'تحلیل هوشمند پرونده و عملکرد بازیکن در پایان بازی بر بستر لبه شبکه.',
+              'تحلیل هوشمند عملکرد بازیکن و ارزیابی پرونده در پایان بازی بر بستر لبه شبکه.',
           },
         ],
       },
@@ -102,7 +112,7 @@ export const DEVELOPER_NOTES_CONTENT: Record<Language, DeveloperNotesLocaleConte
     ],
   },
   en: {
-    title: "Creator's Note",
+    title: "Developer's Note",
     subtitle: "The Vulture's Eye — Behind the Scenes & Creation Notes",
     authorLine: 'Arash Goodarzvand Chegini',
     closeLabel: 'Close',
@@ -110,73 +120,82 @@ export const DEVELOPER_NOTES_CONTENT: Record<Language, DeveloperNotesLocaleConte
       {
         id: 'intro',
         paragraphs: [
-          'Hello,\nI am truly glad you are here and sharing this experience with me.',
-          'This game is the result of 5 days of relentless work—five days without seeing sunlight or moonlight, even coding, designing, and refining details on my phone on the subway and in the rain. Despite the extremely tight schedule, I gave everything I had to bring my ideas to life as faithfully as possible. If you happen to run into any minor bug or imperfection along the way, please accept my apologies in advance.',
+          'Greetings;\nI am thrilled to have you here sharing this experience with me.',
+          "This game is the result of 5 days of relentless effort—5 days without seeing sun or moon, coding, designing, and refining details even on my phone while commuting on the subway and walking in the rain. Due to extreme time constraints, all voice lines and dubbing were recorded hastily on a mobile phone; so if the audio quality isn't studio-grade, that is why, and I apologize in advance for that as well as any minor bugs you might encounter.",
         ],
       },
       {
         id: 'story-and-process',
         heading: 'About the Story & Development Process:',
         paragraphs: [
-          'The entire story, dialogue, puzzle design, environmental layout, and gameplay mechanics are my own original ideas and design; to implement and code them, I leveraged the capabilities of different Gemini models (Neon, Argon, Hydrogen).',
+          'The entire story, dialogues, puzzle designs, environment layouts, and gameplay mechanics are my own original ideas and designs, implemented and coded with the help of various Gemini models (Neon, Argon, Hydrogen).',
         ],
       },
       {
         id: 'architecture-and-features',
-        heading: 'Features, Architecture & Details Built in This Project:',
+        heading: 'Features, Architecture & Built Details:',
         bullets: [
           {
-            label: 'Web 3D Game Engine (Three.js + React + TypeScript):',
+            label: '3D Web Game Engine (Three.js + React + TypeScript):',
             detail:
-              'End-to-end design and implementation of 3D environments, atmospheric lighting, and first-person controls.',
+              'Full 3D environment design, atmospheric lighting, custom oil-painting artwork, and narrative world-building with first-person controls.',
           },
           {
             label: '360° Object Inspection & Interaction System:',
             detail:
-              'Pick up, rotate, and closely inspect clues and items (such as the openable book, notes, and keys) in 3D space.',
+              'Pick up, rotate, and closely examine clues and items in 3D space with a 3-stage zoom system to read fine details easily.',
           },
           {
-            label: 'Multi-Layered Narrative Puzzles:',
+            label: 'Multi-Layered Environmental & Logic Puzzles:',
             detail:
-              'Custom mechanics including the rotating ancient stone medallion puzzle, radio Morse code decoding, grandfather clock alignment, locked doors, and the final interrogation sequence.',
+              'Interactive mechanics and varied deciphering challenges solved by progressing through the story and uncovering environmental clues.',
           },
           {
-            label: '3D Positional Spatial Audio System:',
+            label: 'Progressive Hint System:',
             detail:
-              'Accurate spatial sound processing and directional audio playback across rooms based on player distance and facing angle.',
+              'Step-by-step visual sketches tailored to player progress (with an option at the start to disable hints completely for a pure challenge).',
           },
           {
-            label: 'Original Voice Acting & Bespoke Music (No AI):',
+            label: 'Heart-Safe Accessibility Mode:',
             detail:
-              'Full human voice performances alongside carefully composed and arranged music crafted specifically for the game’s atmosphere.',
+              'Option to disable jump scares and sudden visual/audio shocks for players with heart conditions or sensitivity.',
+          },
+          {
+            label: '3D Positional Audio System:',
+            detail:
+              'Spatial sound effect processing and directional character/ambient audio based on player distance and viewing angle.',
+          },
+          {
+            label: 'Custom Human Voice Acting & Soundtrack (No AI Audio):',
+            detail:
+              "Original voice acting and human-composed, tailored soundtrack fitting the game's dark atmosphere.",
           },
           {
             label: 'Custom 3D Asset Modeling:',
-            detail:
-              'Designing and integrating bespoke 3D models into the game scenes.',
+            detail: 'Hand-crafted 3D props and models integrated into the scenes.',
           },
           {
             label: 'Dedicated 3D Asset Studio:',
             detail:
-              'An internal tool environment built to test, inspect angles, and calibrate 3D models before bringing them into the main scenes.',
+              'An internal developer tool built to test, inspect angles, and calibrate 3D models before placing them in the main scene.',
           },
           {
-            label: 'Notebook, Inventory & Autosave System:',
+            label: 'Notebook, Inventory & Auto-Save System:',
             detail:
-              'Clue and document management, chapter progress persistence, and full bilingual Persian & English support.',
+              'Clue and document management, accurate cumulative playtime tracking across saves, full keybind customization, and bilingual Persian/English support.',
           },
           {
-            label: 'ArvanCloud Edge & AI Integration (Edge & AIaaS):',
+            label: 'ArvanCloud Edge & AIaaS Integration:',
             detail:
-              'AI-powered case and player performance evaluation at the end of the game powered over the network edge.',
+              'Intelligent player performance analysis and investigator dossier evaluation at the end of the game powered by edge computing.',
           },
         ],
       },
       {
         id: 'thanks-and-closing',
         paragraphs: [
-          'Special thanks to AmirReza Delavari for composing and arranging all of the music and soundscapes for the game.',
-          'Thank you for taking the time to play and experience this story.',
+          'Special thanks to Amirreza Delavari for composing and arranging all music tracks and soundscapes in the game.',
+          'Thank you for taking the time to play and experience this project.',
         ],
       },
     ],
@@ -255,7 +274,7 @@ export const DeveloperNotesModal: React.FC<DeveloperNotesModalProps> = ({
           </button>
         </header>
 
-        <div className="min-h-0 flex-1 space-y-6 overflow-y-auto px-6 py-6 text-start sm:px-8 sm:py-7 [@media(max-height:520px)]:space-y-4 [@media(max-height:520px)]:px-4 [@media(max-height:520px)]:py-3">
+        <div className="noir-scrollbar min-h-0 flex-1 space-y-6 overflow-y-auto px-6 py-6 text-start sm:px-8 sm:py-7 [@media(max-height:520px)]:space-y-4 [@media(max-height:520px)]:px-4 [@media(max-height:520px)]:py-3">
           {content.sections.map((section, index) => (
             <section
               key={section.id}
