@@ -124,14 +124,10 @@ export class AudioManager {
   private studyFadeTimer: number | null = null;
   private studyPermanentlyStopped = false;
 
-  private static readonly LIVING_ILLUSION_BASE_GAIN = 0.86;
-  private static readonly LIVING_ILLUSION_TV_DUCK_FACTOR = 0.7;
-
   private livingIllusionGain: GainNode | null = null;
   private livingIllusionSource: AudioBufferSourceNode | null = null;
   private livingIllusionFadeTimer: number | null = null;
   private livingIllusionActive = false;
-  private livingIllusionDucked = false;
   private nonEuclideanLivingRoomActive = false;
 
   private crtCctvGain: GainNode | null = null;
@@ -747,13 +743,6 @@ export class AudioManager {
     } else if (zone === 'kitchen' || zone === 'bedroom') {
       this.rampGainSmooth(this.act1Gain, 0, fadeDurationSec);
     }
-
-    if (
-      this.livingIllusionActive &&
-      (zone === 'hallway' || zone === 'stairwell' || zone === 'bedroom')
-    ) {
-      void this.fadeOutLivingIllusionTheme(fadeDurationSec);
-    }
   }
 
   /**
@@ -768,12 +757,6 @@ export class AudioManager {
       this.fadeOutZoneLoop('hallway', 0.45);
       this.fadeOutZoneLoop('study', 0.45);
     }
-  }
-
-  private getLivingIllusionTargetGain(): number {
-    return this.livingIllusionDucked
-      ? AudioManager.LIVING_ILLUSION_BASE_GAIN * AudioManager.LIVING_ILLUSION_TV_DUCK_FACTOR
-      : AudioManager.LIVING_ILLUSION_BASE_GAIN;
   }
 
   public async startLivingIllusionTheme(fadeInSec = 1.0): Promise<void> {
@@ -812,40 +795,13 @@ export class AudioManager {
     this.livingIllusionGain.gain.cancelScheduledValues(now);
     this.livingIllusionGain.gain.setValueAtTime(this.livingIllusionGain.gain.value, now);
     this.livingIllusionGain.gain.linearRampToValueAtTime(
-      this.getLivingIllusionTargetGain(),
+      0.86,
       now + Math.max(0.05, fadeInSec),
-    );
-  }
-
-  /**
-   * Smoothly ducks living_illusion_theme.mp3 slightly (~70% of active level) while the
-   * TV video plays so TV cues stay clear while the theme remains audible underneath,
-   * and restores it to full active volume once TV playback ends.
-   */
-  public setLivingIllusionThemeDucked(ducked: boolean, fadeDurationSec = 0.4): void {
-    const prev = this.livingIllusionDucked;
-    this.livingIllusionDucked = ducked;
-    if (
-      !this.ctx ||
-      !this.livingIllusionGain ||
-      this.disposed ||
-      !this.livingIllusionActive ||
-      prev === ducked
-    ) {
-      return;
-    }
-    const now = this.ctx.currentTime;
-    this.livingIllusionGain.gain.cancelScheduledValues(now);
-    this.livingIllusionGain.gain.setValueAtTime(this.livingIllusionGain.gain.value, now);
-    this.livingIllusionGain.gain.linearRampToValueAtTime(
-      this.getLivingIllusionTargetGain(),
-      now + Math.max(0.05, fadeDurationSec),
     );
   }
 
   public fadeOutLivingIllusionTheme(fadeDurationSec = 1.0): Promise<void> {
     this.livingIllusionActive = false;
-    this.livingIllusionDucked = false;
     if (this.livingIllusionFadeTimer !== null) {
       window.clearTimeout(this.livingIllusionFadeTimer);
       this.livingIllusionFadeTimer = null;
@@ -1847,8 +1803,6 @@ export class AudioManager {
     this.heartbeatSilenced = true;
     this.heartbeatPenaltyBoost = 0;
     this.heartbeatAccum = 0;
-    this.livingIllusionActive = false;
-    this.livingIllusionDucked = false;
     if (!this.ctx) return;
 
     const now = this.ctx.currentTime;
