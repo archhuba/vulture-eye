@@ -55,7 +55,8 @@ const PORTAL_SHIFT_Z = -6.58;
 const PORTAL_DOOR_Z = -12.58;
 
 const CRT_TRIGGER_RADIUS_M = 2.5;
-const THEME_FADE_OUT_SEC = 1.0;
+const THEME_TV_DUCK_FADE_SEC = 0.4;
+const THEME_TV_RESTORE_FADE_SEC = 0.55;
 
 /**
  * Self-contained controller for the post-Kitchen Non-Euclidean Living Room transition,
@@ -160,6 +161,8 @@ export class NonEuclideanLivingRoomController {
     this.ctx.onTvJumpscareEnd?.();
     this.ctx.room.showTvShadowSilhouette(false);
     this.ctx.room.setCctvHoldStaticAfterEnd(false);
+    this.ctx.audio.setLivingIllusionThemeDucked(false, 0.2);
+    void this.ctx.audio.fadeOutLivingIllusionTheme(0.2);
     this.ctx.audio.setNonEuclideanLivingRoomActive(false);
   }
 
@@ -592,7 +595,8 @@ export class NonEuclideanLivingRoomController {
     const tvZ = tv.z + room.livingRoomGroup.position.z;
 
     audio.playCrtStaticGlitch(tvX, tv.y, tvZ);
-    void audio.fadeOutLivingIllusionTheme(THEME_FADE_OUT_SEC);
+    // Keep living_illusion_theme.mp3 playing seamlessly beneath the TV video, ducked slightly
+    audio.setLivingIllusionThemeDucked(true, THEME_TV_DUCK_FADE_SEC);
     // Short 0.45s static-glitch crossfade out before stopping the static loop and bringing in CCTV hum
     this.staticFadeOutTimer = 0.45;
     audio.startCrtCctvHum(tvX, tv.y, tvZ);
@@ -608,6 +612,7 @@ export class NonEuclideanLivingRoomController {
     this.setUnshiftedDoorVisible(true);
     this.ctx.room.setDoorWideOpen(true);
 
+    this.ctx.audio.setLivingIllusionThemeDucked(false, THEME_TV_RESTORE_FADE_SEC);
     this.ctx.audio.playDoorAjarCreak();
     this.ctx.onSequenceCompleted();
 
@@ -778,6 +783,7 @@ export class NonEuclideanLivingRoomController {
     this.ctx.onTvJumpscareEnd?.();
     this.ctx.room.showTvShadowSilhouette(false);
     this.ctx.room.setCctvHoldStaticAfterEnd(false);
+    this.ctx.audio.setLivingIllusionThemeDucked(false, 0.2);
     this.ctx.audio.stopCrtCctvHum();
     this.ctx.audio.stopTvStaticLoop();
     disposeLivingRoomCctvVideo(this.ctx.room.livingRoomGroup);

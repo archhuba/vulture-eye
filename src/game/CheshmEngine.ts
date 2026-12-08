@@ -864,6 +864,7 @@ export class CheshmEngine {
       onEnded: () => {
         this.audio.fadeOutAndStopTvStatic(0.35);
         this.audio.stopCrtCctvHum();
+        this.audio.setLivingIllusionThemeDucked(false, 0.55);
         const tv = this.room.tvPosition;
         const offset = this.room.livingRoomGroup.position;
         this.audio.playCrtClick(tv.x + offset.x, tv.y + offset.y, tv.z + offset.z);
