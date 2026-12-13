@@ -50,8 +50,8 @@ Designed from the ground up for the web without heavy external game engines, the
 | **Interact / Inspect** | `E` or Left Click | On-Screen Interact Button |
 | **Toggle Lantern Mode** | `F` | On-Screen Lantern Button |
 | **Crouch** | `C` or `Ctrl` | On-Screen Crouch Button |
-| **Inventory & Notebook** | `I` | On-Screen Bag Button |
-| **Pause / Settings / Hints** | `ESC` or `Tab` | On-Screen Pause Button |
+| **Inventory & Notebook** | `tab` | On-Screen Bag Button |
+| **Pause / Settings / Hints** | `ESC` | On-Screen Pause Button |
 
 ---
 
@@ -74,7 +74,7 @@ Designed from the ground up for the web without heavy external game engines, the
 
 1. **Clone the repository:**
    ```bash
-   git clone https://github.com/<your-username>/<your-repo-name>.git
+   git clone https://github.com/archhuba/vulture-eye.git
    cd <your-repo-name>
    ```
 
