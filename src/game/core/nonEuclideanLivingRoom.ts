@@ -55,7 +55,8 @@ const PORTAL_SHIFT_Z = -6.58;
 const PORTAL_DOOR_Z = -12.58;
 
 const CRT_TRIGGER_RADIUS_M = 2.5;
-const THEME_FADE_OUT_SEC = 1.0;
+const THEME_TV_DUCK_FADE_SEC = 0.4;
+const THEME_TV_RESTORE_FADE_SEC = 0.55;
 
 /**
  * Self-contained controller for the post-Kitchen Non-Euclidean Living Room transition,
@@ -71,6 +72,7 @@ export class NonEuclideanLivingRoomController {
   private behindDoorLocked = false;
   private cctvStarted = false;
   private cctvDoorUnlockFired = false;
+  private paintingsSolved = false;
   private tvDoorSoundFired = false;
   private tvScarePhase:
     | 'waiting_door_sound'
@@ -148,18 +150,52 @@ export class NonEuclideanLivingRoomController {
     return this.stage === 'completed';
   }
 
+  public hasCompletedTvSequence(): boolean {
+    return (
+      this.tvScarePhase === 'done' ||
+      this.stage === 'shutting_off' ||
+      this.stage === 'completed'
+    );
+  }
+
+  public notifyPaintingsPuzzleSolved(): void {
+    this.paintingsSolved = true;
+    if (this.stage === 'completed') return;
+    if (
+      (this.stage === 'shutting_off' || this.tvScarePhase === 'done') &&
+      this.behindDoorLocked
+    ) {
+      if (!this.cctvDoorUnlockFired) {
+        this.cctvDoorUnlockFired = true;
+        this.unlockHallwayDoorKeepingCctv();
+      }
+    }
+  }
+
+  private lastCctvPausedState: boolean | null = null;
+
+  private syncCctvPaused(paused: boolean): void {
+    if (this.lastCctvPausedState === paused) return;
+    this.lastCctvPausedState = paused;
+    setLivingRoomCctvPaused(this.ctx.room.livingRoomGroup, paused);
+  }
+
   public restoreCompletedState(): void {
     this.stage = 'completed';
+    this.lastCctvPausedState = null;
     this.kitchenSurgeFinished = true;
     this.kitchenDoorSlammedOnSurge = true;
     this.behindDoorLocked = false;
     this.cctvStarted = true;
     this.cctvDoorUnlockFired = true;
+    this.paintingsSolved = true;
     this.tvDoorSoundFired = true;
     this.tvScarePhase = 'done';
     this.ctx.onTvJumpscareEnd?.();
     this.ctx.room.showTvShadowSilhouette(false);
     this.ctx.room.setCctvHoldStaticAfterEnd(false);
+    this.ctx.audio.setLivingIllusionThemeDucked(false, 0.2);
+    void this.ctx.audio.fadeOutLivingIllusionTheme(0.2);
     this.ctx.audio.setNonEuclideanLivingRoomActive(false);
   }
 
@@ -262,6 +298,7 @@ export class NonEuclideanLivingRoomController {
     this.behindDoorLocked = false;
     this.cctvStarted = false;
     this.cctvDoorUnlockFired = false;
+    this.paintingsSolved = false;
     this.tvDoorSoundFired = false;
     this.tvScarePhase = 'waiting_door_sound';
     this.tvScareTimer = 0;
@@ -335,12 +372,19 @@ export class NonEuclideanLivingRoomController {
   public showLockedDoorFeedback(): void {
     const lang = this.ctx.getLanguage();
     this.ctx.audio.playDialClick();
+    const awaitingPaintings =
+      !this.paintingsSolved &&
+      (this.stage === 'shutting_off' || this.tvScarePhase === 'done');
     this.ctx.audio.showSubtitle(
-      lang === 'fa' ? 'درِ خروجی' : 'Living Room Door',
-      lang === 'fa'
-        ? 'درِ پشت سرم محکم قفل شده است.'
-        : 'The door behind me is locked tight.',
-      3800,
+      lang === 'fa' ? 'درِ راهرو' : 'Hallway Door',
+      awaitingPaintings
+        ? lang === 'fa'
+          ? 'درِ راهرو هنوز قفل است؛ چهار مدالیونِ روی تابلوهای دیوار راه خروج را بسته‌اند — به ترتیب بچرخانیدشان.'
+          : 'The hallway door is still sealed — align the four medallions on the wall paintings in order.'
+        : lang === 'fa'
+          ? 'درِ پشت سرم محکم قفل شده است.'
+          : 'The door behind me is locked tight.',
+      4600,
       false,
     );
   }
@@ -361,7 +405,7 @@ export class NonEuclideanLivingRoomController {
   public update(dt: number, elapsed: number, phase: GamePhase): void {
     // Keep Living Room exit door swung open smoothly even after completion
     if (this.stage === 'completed') {
-      setLivingRoomCctvPaused(this.ctx.room.livingRoomGroup, phase !== 'playing');
+      this.syncCctvPaused(phase !== 'playing');
       return;
     }
 
@@ -369,12 +413,12 @@ export class NonEuclideanLivingRoomController {
 
     // Pause/resume HTML5 <video> cleanly if game is paused or in inspection modal
     if (phase !== 'playing') {
-      setLivingRoomCctvPaused(this.ctx.room.livingRoomGroup, true);
+      this.syncCctvPaused(true);
       return;
     }
 
     if (this.cctvStarted) {
-      setLivingRoomCctvPaused(this.ctx.room.livingRoomGroup, false);
+      this.syncCctvPaused(false);
     }
 
     if (this.staticFadeOutTimer >= 0) {
@@ -502,10 +546,7 @@ export class NonEuclideanLivingRoomController {
           if (!this.behindDoorLocked) {
             this.silentlyLockBehindDoor();
           }
-          if (!this.cctvDoorUnlockFired) {
-            this.cctvDoorUnlockFired = true;
-            this.unlockHallwayDoorKeepingCctv();
-          }
+          this.handleTvSequenceEnded();
         }
         return;
       }
@@ -525,9 +566,20 @@ export class NonEuclideanLivingRoomController {
     if (!this.behindDoorLocked) {
       this.silentlyLockBehindDoor();
     }
-    if (!this.cctvDoorUnlockFired) {
-      this.cctvDoorUnlockFired = true;
-      this.unlockHallwayDoorKeepingCctv();
+    this.handleTvSequenceEnded();
+  }
+
+  private handleTvSequenceEnded(): void {
+    this.ctx.audio.setLivingIllusionThemeDucked(false, THEME_TV_RESTORE_FADE_SEC);
+    if (this.paintingsSolved) {
+      if (!this.cctvDoorUnlockFired) {
+        this.cctvDoorUnlockFired = true;
+        this.unlockHallwayDoorKeepingCctv();
+      }
+      return;
+    }
+    if (this.stage !== 'completed') {
+      this.stage = 'shutting_off';
     }
   }
 
@@ -592,7 +644,8 @@ export class NonEuclideanLivingRoomController {
     const tvZ = tv.z + room.livingRoomGroup.position.z;
 
     audio.playCrtStaticGlitch(tvX, tv.y, tvZ);
-    void audio.fadeOutLivingIllusionTheme(THEME_FADE_OUT_SEC);
+    // Keep living_illusion_theme.mp3 playing seamlessly beneath the TV video, ducked slightly
+    audio.setLivingIllusionThemeDucked(true, THEME_TV_DUCK_FADE_SEC);
     // Short 0.45s static-glitch crossfade out before stopping the static loop and bringing in CCTV hum
     this.staticFadeOutTimer = 0.45;
     audio.startCrtCctvHum(tvX, tv.y, tvZ);
@@ -608,14 +661,15 @@ export class NonEuclideanLivingRoomController {
     this.setUnshiftedDoorVisible(true);
     this.ctx.room.setDoorWideOpen(true);
 
+    this.ctx.audio.setLivingIllusionThemeDucked(false, THEME_TV_RESTORE_FADE_SEC);
     this.ctx.audio.playDoorAjarCreak();
     this.ctx.onSequenceCompleted();
 
     const lang = this.ctx.getLanguage();
     const msg =
       lang === 'fa'
-        ? 'درِ راهرو به سمت سرسرا باز شد.'
-        : 'The hallway door swung open toward the stairwell.';
+        ? 'چهار تابلو در سکوت قفل شدند... درِ راهرو به سمت سرسرا باز شد.'
+        : 'The four paintings lock into silence... the hallway door swung open toward the stairwell.';
     this.ctx.audio.showSubtitle(lang === 'fa' ? 'راوی' : 'Narrator', msg, 5600, false);
   }
 
@@ -775,9 +829,13 @@ export class NonEuclideanLivingRoomController {
   }
 
   public dispose(): void {
+    this.lastCctvPausedState = null;
     this.ctx.onTvJumpscareEnd?.();
     this.ctx.room.showTvShadowSilhouette(false);
     this.ctx.room.setCctvHoldStaticAfterEnd(false);
+    this.ctx.audio.setLivingIllusionThemeDucked(false, 0.2);
+    void this.ctx.audio.fadeOutLivingIllusionTheme(0.25);
+    this.ctx.audio.setNonEuclideanLivingRoomActive(false);
     this.ctx.audio.stopCrtCctvHum();
     this.ctx.audio.stopTvStaticLoop();
     disposeLivingRoomCctvVideo(this.ctx.room.livingRoomGroup);

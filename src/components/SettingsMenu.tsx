@@ -19,7 +19,7 @@ export interface SettingsState {
   language: LanguageCode;
   graphicsQuality: GraphicsQuality;
   shadows: ShadowQuality;
-  brightness: number; // 0.6 .. 1.6
+  brightness: number; // 0.5 .. 2.4
   muteAll: boolean;
   masterVolume: number; // 0 .. 100
   musicVolume: number; // 0 .. 100
@@ -275,8 +275,8 @@ export const SettingsMenu: React.FC<SettingsMenuProps> = ({
                 <SliderRow
                   label={t('روشنایی', 'Brightness')}
                   valueText={`${value.brightness.toFixed(2)}x`}
-                  min={0.6}
-                  max={1.6}
+                  min={0.5}
+                  max={2.4}
                   step={0.05}
                   value={value.brightness}
                   onChange={(v) => patch({ brightness: v })}
@@ -586,7 +586,7 @@ export const SettingsMenuPreview: React.FC = () => {
       />
 
       {/* Playground Mode Switcher Pill (Top-Left) */}
-      <div className="fixed top-4 left-4 z-50 flex items-center gap-2 rounded-full border border-white/15 bg-black/70 px-3 py-1.5 text-xs text-[#d8d0c4] backdrop-blur-md">
+      <div className="fixed top-4 left-4 z-50 flex items-center gap-2 rounded-full border border-white/15 bg-black/85 px-3 py-1.5 text-xs text-[#d8d0c4]">
         <span className="text-[11px] text-[#8f877b]">Mode:</span>
         <button
           type="button"

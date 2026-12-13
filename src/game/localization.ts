@@ -149,6 +149,12 @@ export interface LocalizedStrings {
     building: string;
     shaders: string;
     audio: string;
+    verifying: string;
+    retrying: string;
+    failedTitle: string;
+    failedDesc: string;
+    failedCountLabel: string;
+    retryButton: string;
     ready: string;
     enterHouse: string;
     clickToEnter: string;
@@ -220,7 +226,7 @@ export const COPY: Record<Language, LocalizedStrings> = {
     kitchenBadge: 'فصل ۲ · آشپزخانه قدیمی',
     calibrationTitle: 'تنظیم تاریکی تصویر',
     calibrationInstruction:
-      'اسلایدر را طوری تنظیم کنید که نماد چشم به سختی دیده شود',
+      'نوار را آن‌قدر بکشید تا آیکون به‌سختی دیده شود',
     calibrationConfirm: 'تایید و ادامه',
     calibrationReset: 'حالت پیش‌فرض',
     introBlurb:
@@ -712,6 +718,12 @@ export const COPY: Record<Language, LocalizedStrings> = {
       building: 'در حال ساخت بافت‌ها و اتاق‌های عمارت...',
       shaders: 'در حال آماده‌سازی سایه‌ها...',
       audio: 'در حال همگام‌سازی صداهای محیطی...',
+      verifying: 'در حال بررسی و تکمیل فایل‌ها...',
+      retrying: 'تلاش مجدد برای دریافت فایل‌های ناقص...',
+      failedTitle: 'برخی از فایل‌های بازی کامل دریافت نشدند',
+      failedDesc: 'لطفاً اتصال اینترنت خود را بررسی کرده و برای دریافت فایل‌های باقی‌مانده دوباره تلاش کنید.',
+      failedCountLabel: 'فایل ناقص یا دریافت‌نشده:',
+      retryButton: 'تلاش مجدد',
       ready: 'عمارت آماده است...',
       enterHouse: 'ورود به خانه',
       clickToEnter: 'CLICK TO ENTER',
@@ -735,11 +747,11 @@ export const COPY: Record<Language, LocalizedStrings> = {
         },
         living_room_paintings: {
           title: 'نقاشیِ چهار تابلو',
-          levelCount: 3,
+          levelCount: 5,
         },
         study_library: {
           title: 'نقاشیِ اتاق مطالعه',
-          levelCount: 4,
+          levelCount: 5,
         },
         kitchen_radio_clock: {
           title: 'نقاشیِ آشپزخانه',
@@ -747,11 +759,11 @@ export const COPY: Record<Language, LocalizedStrings> = {
         },
         oldman_chess: {
           title: 'نقاشیِ شطرنج',
-          levelCount: 4,
+          levelCount: 5,
         },
         oldman_floorboard: {
           title: 'نقاشیِ تخته‌های کف',
-          levelCount: 4,
+          levelCount: 5,
         },
       },
     },
@@ -838,7 +850,7 @@ export const COPY: Record<Language, LocalizedStrings> = {
     kitchenBadge: 'Act II · The Old Kitchen',
     calibrationTitle: 'Brightness Calibration',
     calibrationInstruction:
-      'Adjust the slider until the eye icon is barely visible',
+      "Slide the bar till it's barely visible",
     calibrationConfirm: 'Confirm & Continue',
     calibrationReset: 'Reset Default',
     introBlurb:
@@ -1330,6 +1342,12 @@ export const COPY: Record<Language, LocalizedStrings> = {
       building: 'Constructing rooms & aged textures...',
       shaders: 'Preparing shadows & lighting...',
       audio: 'Synchronizing ambient soundscapes...',
+      verifying: 'Verifying & completing assets...',
+      retrying: 'Retrying incomplete files...',
+      failedTitle: 'Some game assets failed to download completely',
+      failedDesc: 'Please check your internet connection and retry downloading only the remaining files.',
+      failedCountLabel: 'Missing or incomplete files:',
+      retryButton: 'Retry Failed Files',
       ready: 'The manor awaits...',
       enterHouse: 'Enter House',
       clickToEnter: 'CLICK TO ENTER',
@@ -1353,11 +1371,11 @@ export const COPY: Record<Language, LocalizedStrings> = {
         },
         living_room_paintings: {
           title: 'Paintings Sketch',
-          levelCount: 3,
+          levelCount: 5,
         },
         study_library: {
           title: 'Study Sketch',
-          levelCount: 4,
+          levelCount: 5,
         },
         kitchen_radio_clock: {
           title: 'Kitchen Sketch',
@@ -1365,11 +1383,11 @@ export const COPY: Record<Language, LocalizedStrings> = {
         },
         oldman_chess: {
           title: 'Chess Sketch',
-          levelCount: 4,
+          levelCount: 5,
         },
         oldman_floorboard: {
           title: 'Floorboards Sketch',
-          levelCount: 4,
+          levelCount: 5,
         },
       },
     },

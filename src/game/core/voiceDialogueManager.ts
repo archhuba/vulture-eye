@@ -493,7 +493,7 @@ export async function preloadAllVoiceCues(
   cachedBytesGetter?: (url: string) => ArrayBuffer | null
 ): Promise<void> {
   const bus = ensureAudioBus();
-  if (!bus) return;
+  if (!bus || bus.ctx.state !== 'running') return;
   const entries = Object.values(VOICE_MANIFEST);
   const shortEntries = entries.filter((entry) => {
     if (!entry.src) return false;
@@ -509,12 +509,24 @@ export async function preloadAllVoiceCues(
     return true;
   });
 
+  const queue = [...shortEntries];
+  const workerCount = Math.min(2, queue.length);
+  const runWorker = async (): Promise<void> => {
+    while (queue.length > 0) {
+      const next = queue.shift();
+      if (!next) break;
+      await loadAudioBuffer(bus.ctx, next.src, cachedBytesGetter);
+    }
+  };
   await Promise.allSettled(
-    shortEntries.map((entry) => loadAudioBuffer(bus.ctx, entry.src, cachedBytesGetter))
+    Array.from({ length: workerCount }, () => runWorker()),
   );
 }
 
 registerPreloadCompletionTask(() => preloadAllVoiceCues(getCachedAssetBytes));
+soundManager.onAudioRunning(() => {
+  void preloadAllVoiceCues(getCachedAssetBytes);
+});
 
 /**
  * Returns the exact decoded audio duration in seconds if available, or the automatic

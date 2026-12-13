@@ -480,6 +480,16 @@ export class Act4InterrogationController {
     return out.set(-3.9, 5.0, -19.44);
   }
 
+  public getLiveVisitorsEyeMidpoint(out: THREE.Vector3): THREE.Vector3 {
+    const mPos = this.motherController.group.position;
+    const oPos = this.officerController.group.position;
+    return out.set(
+      (mPos.x + oPos.x) * 0.5,
+      (mPos.y + oPos.y) * 0.5 + 1.5,
+      (mPos.z + oPos.z) * 0.5,
+    );
+  }
+
   public isActive(): boolean {
     return this.active;
   }

@@ -1,153 +1,62 @@
 /**
- * Full-Asset Initial Preloader with Byte-Level Progress, Rolling Throughput Measurement,
- * Slow-Connection Detection (< 500 KB/s), and Persistent In-Memory + Cache-API Lookup.
+ * Dynamic Active-Asset Initial Preloader with Real-Time Content-Length Discovery,
+ * Byte-Level Progress, Rolling Throughput Measurement, Slow-Connection Detection (< 500 KB/s),
+ * Integrity Verification & Targeted Retries, and Persistent In-Memory + Cache-API Lookup.
  *
- * Ensures 100% of project assets (textures, 3D/video files, all audio SFX/music/ambient,
- * and all voice dialogue subfolders) are downloaded during the initial LoadingScreen
- * so zero network requests occur during gameplay or between Acts.
+ * Discovers active assets dynamically from `virtual:active-asset-manifest` (no hardcoded
+ * file counts, static byte totals, or deleted-file entries).
  */
+
+import { ACTIVE_ASSETS } from 'virtual:active-asset-manifest';
 
 export const SHORT_AUDIO_BYTE_LIMIT = 400 * 1024; // 400 KB threshold for upfront AudioBuffer decoding
 
-export const MIRROR_ENDING_REFLECTION_URL = '/images/mirror_ending_reflection.png';
-
-export const PUZZLE_CANVAS_IMAGE_URLS = [
-  '/images/canvas_1.webp',
-  '/images/canvas_2.webp',
-  '/images/canvas_3.webp',
-  '/images/canvas_4.webp',
-] as const;
-
-export const HALLWAY_PAINTING_IMAGE_URLS = [
-  '/images/painting_family_portrait.webp',
-  '/images/painting_decrepit_mansion.webp',
-  '/images/painting_oldman_reflection.webp',
-  '/images/painting_still_life_lanterns.webp',
-  '/images/painting_veranda_shadow.webp',
-  '/images/painting_journey_forest.webp',
-  '/images/painting_twisted_roots.webp',
-] as const;
-
-export const MIRROR_ENDING_REFLECTION_URLS = [
-  MIRROR_ENDING_REFLECTION_URL,
-] as const;
+export type AssetCategory = 'image' | 'video' | 'audio' | 'voice';
 
 export interface PreloadAssetEntry {
   url: string;
-  expectedBytes: number;
-  category: 'image' | 'video' | 'audio' | 'voice';
-  optional?: boolean;
+  category: AssetCategory;
 }
 
-/**
- * Complete inventory of 100% of project assets across public/images,
- * public/video, public/assets/aistudio, public/audio, and public/audio/voice/*.
- */
-export const FULL_ASSET_MANIFEST: readonly PreloadAssetEntry[] = [
-  // Mirror reflection texture & Act 1 4-canvas rotation puzzle artwork
-  { url: '/images/mirror_ending_reflection.png', expectedBytes: 3_330_995, category: 'image' },
-  { url: '/images/canvas_1.webp', expectedBytes: 209_824, category: 'image' },
-  { url: '/images/canvas_2.webp', expectedBytes: 227_322, category: 'image' },
-  { url: '/images/canvas_3.webp', expectedBytes: 234_288, category: 'image' },
-  { url: '/images/canvas_4.webp', expectedBytes: 258_538, category: 'image' },
+export const ACTIVE_ASSET_MANIFEST: readonly PreloadAssetEntry[] = ACTIVE_ASSETS;
 
-  // Regular Hallway & Long Hallway decorative oil paintings
-  { url: '/images/painting_family_portrait.webp', expectedBytes: 235_160, category: 'image' },
-  { url: '/images/painting_decrepit_mansion.webp', expectedBytes: 247_834, category: 'image' },
-  { url: '/images/painting_oldman_reflection.webp', expectedBytes: 247_890, category: 'image' },
-  { url: '/images/painting_still_life_lanterns.webp', expectedBytes: 336_788, category: 'image' },
-  { url: '/images/painting_veranda_shadow.webp', expectedBytes: 360_294, category: 'image' },
-  { url: '/images/painting_journey_forest.webp', expectedBytes: 394_084, category: 'image' },
-  { url: '/images/painting_twisted_roots.webp', expectedBytes: 233_868, category: 'image' },
+const ACTIVE_ASSET_URL_SET = new Set(
+  ACTIVE_ASSET_MANIFEST.map((entry) => normalizeAssetPath(entry.url)),
+);
 
-  // Video assets
-  { url: '/video/old_man_cctv.mp4', expectedBytes: 1_142_610, category: 'video' },
+export const MIRROR_ENDING_REFLECTION_URL =
+  ACTIVE_ASSET_MANIFEST.find(
+    (entry) =>
+      entry.category === 'image' &&
+      normalizeAssetPath(entry.url).includes('mirror_ending_reflection'),
+  )?.url ?? '/images/mirror_ending_reflection.png';
 
-  // AI Studio audio fallbacks
-  { url: '/assets/aistudio/ending_theme_7a4d6c1f.mp3', expectedBytes: 3_276_799, category: 'audio' },
-  { url: '/assets/aistudio/Hallway.part1_no-ContBass__682ec3f3.mp3', expectedBytes: 2_109_857, category: 'audio' },
-  { url: '/assets/aistudio/library_s_windows_c2ff9c48.mp3', expectedBytes: 2_562_088, category: 'audio' },
-  { url: '/assets/aistudio/return_to_start_c0ac1673.mp3', expectedBytes: 699_663, category: 'audio' },
+export const PUZZLE_CANVAS_IMAGE_URLS: readonly string[] = ACTIVE_ASSET_MANIFEST.filter(
+  (entry) =>
+    entry.category === 'image' && /^\/images\/canvas_\d+\./i.test(normalizeAssetPath(entry.url)),
+)
+  .map((entry) => entry.url)
+  .sort((a, b) => a.localeCompare(b));
 
-  // Public /audio/ SFX, ambient & music tracks
-  { url: '/audio/act1_ambient.mp3', expectedBytes: 1_105_128, category: 'audio' },
-  { url: '/audio/after_old_man_death.mp3', expectedBytes: 2_720_958, category: 'audio' },
-  { url: '/audio/bulb_shatter.mp3', expectedBytes: 47_520, category: 'audio' },
-  { url: '/audio/cabinet_slam.mp3', expectedBytes: 10_000, category: 'audio' },
-  { url: '/audio/clock_bell.mp3', expectedBytes: 276_211, category: 'audio' },
-  { url: '/audio/credits_theme.mp3', expectedBytes: 878_594, category: 'audio' },
-  { url: '/audio/door_close.mp3', expectedBytes: 45_974, category: 'audio' },
-  { url: '/audio/door_open_1.mp3', expectedBytes: 34_271, category: 'audio' },
-  { url: '/audio/door_open_2.mp3', expectedBytes: 36_779, category: 'audio' },
-  { url: '/audio/door_slam_lock.mp3', expectedBytes: 17_181, category: 'audio' },
-  { url: '/audio/door_sound-1.mp3', expectedBytes: 34_271, category: 'audio' },
-  { url: '/audio/door_sound.mp3', expectedBytes: 34_271, category: 'audio' },
-  { url: '/audio/ending2_theme.mp3', expectedBytes: 1_110_979, category: 'audio' },
-  { url: '/audio/ending_theme.mp3', expectedBytes: 1_638_444, category: 'audio' },
-  { url: '/audio/fireplace_crackle.mp3', expectedBytes: 207_561, category: 'audio' },
-  { url: '/audio/footstep_wood_heavy.mp3', expectedBytes: 287_555, category: 'audio' },
-  { url: '/audio/footstep_wood_normal.mp3', expectedBytes: 493_190, category: 'audio' },
-  { url: '/audio/fridge_hum.mp3', expectedBytes: 336_711, category: 'audio' },
-  { url: '/audio/hallway_ambient.mp3', expectedBytes: 1_054_973, category: 'audio' },
-  { url: '/audio/jumpscare_impact.mp3', expectedBytes: 219_009, category: 'audio' },
-  { url: '/audio/key_pry_pipe.mp3', expectedBytes: 111_168, category: 'audio' },
-  { url: '/audio/kitchen_clock.mp3', expectedBytes: 736_443, category: 'audio' },
-  { url: '/audio/library_books_fall.mp3', expectedBytes: 91_114, category: 'audio' },
-  { url: '/audio/living_illusion_theme.mp3', expectedBytes: 699_663, category: 'audio' },
-  { url: '/audio/lobby_theme.mp3', expectedBytes: 1_031_149, category: 'audio' },
-  { url: '/audio/mental_attack.mp3', expectedBytes: 0, category: 'audio', optional: true },
-  { url: '/audio/mirror_jumpscare.mp3', expectedBytes: 71_520, category: 'audio' },
-  { url: '/audio/morse_0930.mp3', expectedBytes: 239_535, category: 'audio' },
-  { url: '/audio/oldman_window_rain.mp3', expectedBytes: 1_320_691, category: 'audio' },
-  { url: '/audio/puzzle_solved.mp3', expectedBytes: 121_581, category: 'audio' },
-  { url: '/audio/stone_dial_grind.mp3', expectedBytes: 180_916, category: 'audio' },
-  { url: '/audio/study_ambient.mp3', expectedBytes: 768_671, category: 'audio' },
-  { url: '/audio/tv_jumpscare.mp3', expectedBytes: 30_799, category: 'audio' },
-  { url: '/audio/tv_static.mp3', expectedBytes: 327_620, category: 'audio' },
-  { url: '/audio/water_drip.mp3', expectedBytes: 14_209, category: 'audio' },
-  { url: '/audio/floorboard_open.mp3', expectedBytes: 25_389, category: 'audio' },
-  { url: '/audio/floorboard_break.mp3', expectedBytes: 13_293, category: 'audio' },
-  { url: '/audio/floorboard_plank.mp3', expectedBytes: 0, category: 'audio', optional: true },
+export const HALLWAY_PAINTING_IMAGE_URLS: readonly string[] = ACTIVE_ASSET_MANIFEST.filter(
+  (entry) =>
+    entry.category === 'image' && /^\/images\/painting_/i.test(normalizeAssetPath(entry.url)),
+)
+  .map((entry) => entry.url)
+  .sort((a, b) => a.localeCompare(b));
 
-  // Voice Dialogue - Mother (/audio/voice/mom/)
-  { url: '/audio/voice/mom/mom_act1_midnight.mp3', expectedBytes: 109_548, category: 'voice' },
-  { url: '/audio/voice/mom/mom_act2_mirror_shatter.mp3', expectedBytes: 186_870, category: 'voice' },
-  { url: '/audio/voice/mom/mom_act3_door_plea.mp3', expectedBytes: 212_784, category: 'voice' },
-  { url: '/audio/voice/mom/mom_act4_police_whisper.mp3', expectedBytes: 204_425, category: 'voice' },
-  { url: '/audio/voice/mom/mom_ending1_awakening.mp3', expectedBytes: 133_372, category: 'voice' },
-  { url: '/audio/voice/mom/mom_mirror_look.mp3', expectedBytes: 105_871, category: 'voice' },
+export const MIRROR_ENDING_REFLECTION_URLS: readonly string[] = ACTIVE_ASSET_URL_SET.has(
+  normalizeAssetPath(MIRROR_ENDING_REFLECTION_URL),
+)
+  ? [MIRROR_ENDING_REFLECTION_URL]
+  : [];
 
-  // Voice Dialogue - Narrator (/audio/voice/narrator/)
-  { url: '/audio/voice/narrator/narrator_act1_intro.mp3', expectedBytes: 665_434, category: 'voice' },
-  { url: '/audio/voice/narrator/narrator_act1_lantern_slit.mp3', expectedBytes: 337_754, category: 'voice' },
-  { url: '/audio/voice/narrator/narrator_act1_livingroom.mp3', expectedBytes: 706_394, category: 'voice' },
-  { url: '/audio/voice/narrator/narrator_act2_checkmate.mp3', expectedBytes: 353_636, category: 'voice' },
-  { url: '/audio/voice/narrator/narrator_act2_seven_nights.mp3', expectedBytes: 586_439, category: 'voice' },
-  { url: '/audio/voice/narrator/narrator_act3_4am.mp3', expectedBytes: 348_621, category: 'voice' },
-  { url: '/audio/voice/narrator/narrator_act3_hide_body.mp3', expectedBytes: 741_502, category: 'voice' },
-  { url: '/audio/voice/narrator/narrator_act4_madness_peak.mp3', expectedBytes: 639_102, category: 'voice' },
-  { url: '/audio/voice/narrator/narrator_scream_reply.mp3', expectedBytes: 117_220, category: 'voice' },
-  { url: '/audio/voice/narrator/narrator_oldman_reply.mp3', expectedBytes: 57_762, category: 'voice' },
-  { url: '/audio/voice/narrator/narrator_invite_in_short.mp3', expectedBytes: 80_927, category: 'voice' },
-  { url: '/audio/voice/narrator/narrator_ending1_confession.mp3', expectedBytes: 258_341, category: 'voice' },
-  { url: '/audio/voice/narrator/narrator_ending2_denial.mp3', expectedBytes: 262_103, category: 'voice' },
-  { url: '/audio/voice/narrator/narrator_act1_kitchen_loop.mp3', expectedBytes: 0, category: 'voice', optional: true },
-  { url: '/audio/voice/narrator/narrator_act2_see_eye.mp3', expectedBytes: 0, category: 'voice', optional: true },
-
-  // Voice Dialogue - Police Officer (/audio/voice/officer/)
-  { url: '/audio/voice/officer/officer_act3_door_knock.mp3', expectedBytes: 181_334, category: 'voice' },
-  { url: '/audio/voice/officer/officer_act4_whisper.mp3', expectedBytes: 123_675, category: 'voice' },
-  { url: '/audio/voice/officer/officer_scream_question.mp3', expectedBytes: 21_963, category: 'voice' },
-  { url: '/audio/voice/officer/officer_oldman_question.mp3', expectedBytes: 33_631, category: 'voice' },
-
-  // Voice Dialogue - Old Man (/audio/voice/old_man/)
-  { url: '/audio/voice/old_man/old_man_bed_creak.mp3', expectedBytes: 185_174, category: 'voice' },
-  { url: '/audio/voice/old_man/old_man_checkmate_death.mp3', expectedBytes: 226_262, category: 'voice' },
-  { url: '/audio/voice/old_man/old_man_chess_intro.mp3', expectedBytes: 323_414, category: 'voice' },
-  { url: '/audio/voice/old_man/old_man_chess_lose_1.mp3', expectedBytes: 260_438, category: 'voice' },
-  { url: '/audio/voice/old_man/old_man_chess_lose_2.mp3', expectedBytes: 200_534, category: 'voice' },
-  { url: '/audio/voice/old_man/old_man_chess_lose_3.mp3', expectedBytes: 156_758, category: 'voice' },
-] as const;
+export type AssetPreloadStage =
+  | 'downloading'
+  | 'verifying'
+  | 'retrying'
+  | 'failed'
+  | 'done';
 
 export interface AssetPreloadSnapshot {
   downloadedBytes: number;
@@ -157,20 +66,28 @@ export interface AssetPreloadSnapshot {
   isSlowConnection: boolean;
   completedFiles: number;
   totalFiles: number;
+  stage: AssetPreloadStage;
+  retryAttempt: number;
+  maxRetries: number;
+  failedCount: number;
+  failedUrls: string[];
   done: boolean;
 }
 
-const INITIAL_TOTAL_BYTES = FULL_ASSET_MANIFEST.reduce(
-  (sum, item) => sum + item.expectedBytes,
-  0,
-);
+const MAX_AUTO_RETRIES = 3;
 
 // Persistent in-memory lookup tables
 const cachedUint8Arrays = new Map<string, Uint8Array>();
 const cachedBlobs = new Map<string, Blob>();
 const cachedBlobUrls = new Map<string, string>();
+const expectedContentLengthByUrl = new Map<string, number>();
 const missingAssetUrls = new Set<string>();
 const inFlightDownloads = new Map<string, Promise<Blob | null>>();
+
+// Per-entry dynamic size & download progress (sized directly from ACTIVE_ASSET_MANIFEST)
+const entryLoadedBytes = new Array<number>(ACTIVE_ASSET_MANIFEST.length).fill(0);
+const entryTotalBytes = new Array<number>(ACTIVE_ASSET_MANIFEST.length).fill(0);
+const entryFinished = new Array<boolean>(ACTIVE_ASSET_MANIFEST.length).fill(false);
 
 // Mirror ending reflection image singleton
 let preloadedMirrorEndingImage: HTMLImageElement | null = null;
@@ -185,6 +102,9 @@ let puzzleCanvasPreloadPromise: Promise<void> | null = null;
 const preloadedHallwayPaintingImages = new Map<string, HTMLImageElement>();
 let hallwayPaintingPreloadPromise: Promise<void> | null = null;
 
+// Fallback decoded images map for any other manifest image entries
+const extraDecodedImages = new Map<string, HTMLImageElement>();
+
 // Rolling 3-second throughput window
 interface ThroughputSample {
   timestampMs: number;
@@ -196,16 +116,23 @@ const SLOW_SPEED_THRESHOLD_KBPS = 500;
 
 let preloadStartedAtMs = 0;
 let fullPreloadPromise: Promise<AssetPreloadSnapshot> | null = null;
+let manualRetryPromise: Promise<AssetPreloadSnapshot> | null = null;
 let rollingMonitorInterval: number | null = null;
+let activeCacheStorage: Cache | null = null;
 
 let currentSnapshot: AssetPreloadSnapshot = {
   downloadedBytes: 0,
-  totalBytes: INITIAL_TOTAL_BYTES,
+  totalBytes: 0,
   percent: 0,
   speedKBps: 0,
   isSlowConnection: false,
   completedFiles: 0,
-  totalFiles: FULL_ASSET_MANIFEST.length,
+  totalFiles: ACTIVE_ASSET_MANIFEST.length,
+  stage: 'downloading',
+  retryAttempt: 0,
+  maxRetries: MAX_AUTO_RETRIES,
+  failedCount: 0,
+  failedUrls: [],
   done: false,
 };
 
@@ -240,7 +167,9 @@ function getMimeTypeForUrl(url: string): string {
   if (lower.endsWith('.mp3')) return 'audio/mpeg';
   if (lower.endsWith('.wav')) return 'audio/wav';
   if (lower.endsWith('.ogg')) return 'audio/ogg';
+  if (lower.endsWith('.m4a')) return 'audio/mp4';
   if (lower.endsWith('.mp4')) return 'video/mp4';
+  if (lower.endsWith('.webm')) return 'video/webm';
   if (lower.endsWith('.png')) return 'image/png';
   if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
   if (lower.endsWith('.webp')) return 'image/webp';
@@ -249,7 +178,7 @@ function getMimeTypeForUrl(url: string): string {
 
 /**
  * Installs a transparent cache-first `window.fetch` interceptor for all project
- * asset paths (`/audio/`, `/video/`, `/images/`, `/textures/`, `/assets/aistudio/`).
+ * asset paths (`/audio/`, `/video/`, `/images/`, `/textures/`, `/assets/`).
  * Any module calling `fetch()` during boot or gameplay receives an immediate in-memory
  * `Response` with zero duplicate network traffic.
  */
@@ -274,7 +203,7 @@ function installAssetFetchInterceptor(): void {
       path.startsWith('/video/') ||
       path.startsWith('/images/') ||
       path.startsWith('/textures/') ||
-      path.startsWith('/assets/aistudio/');
+      path.startsWith('/assets/');
 
     if (isManagedAsset && (!init?.method || init.method.toUpperCase() === 'GET')) {
       const existingBlob = cachedBlobs.get(path);
@@ -288,8 +217,8 @@ function installAssetFetchInterceptor(): void {
         });
       }
 
-      if (missingAssetUrls.has(path)) {
-        return new Response(null, { status: 404, statusText: 'Not Found (Optional Asset)' });
+      if (isAssetKnownMissing(path)) {
+        return new Response(null, { status: 404, statusText: 'Not Found' });
       }
 
       const pending = inFlightDownloads.get(path);
@@ -344,6 +273,7 @@ function computeRollingSpeedKBps(nowMs: number): { speedKBps: number; isSlow: bo
   // is not yet complete, and rolling 3-second throughput is below 500 KB/s (or stalled).
   const isSlow =
     !currentSnapshot.done &&
+    currentSnapshot.stage !== 'failed' &&
     elapsedSinceStartMs >= 1200 &&
     speedKBps < SLOW_SPEED_THRESHOLD_KBPS;
 
@@ -353,37 +283,107 @@ function computeRollingSpeedKBps(nowMs: number): { speedKBps: number; isSlow: bo
   };
 }
 
+function computeDynamicMetrics(): {
+  downloadedBytes: number;
+  totalBytes: number;
+  percent: number;
+  completedFiles: number;
+} {
+  const count = ACTIVE_ASSET_MANIFEST.length;
+  if (count === 0) {
+    return {
+      downloadedBytes: 0,
+      totalBytes: 0,
+      percent: 100,
+      completedFiles: 0,
+    };
+  }
+
+  let totalLoaded = 0;
+  let totalKnown = 0;
+  let knownCount = 0;
+  let completedFiles = 0;
+
+  for (let i = 0; i < count; i++) {
+    totalLoaded += entryLoadedBytes[i];
+    if (entryTotalBytes[i] > 0) {
+      totalKnown += entryTotalBytes[i];
+      knownCount += 1;
+    }
+    if (entryFinished[i]) {
+      completedFiles += 1;
+    }
+  }
+
+  const avgKnownSize = knownCount > 0 ? totalKnown / knownCount : 1;
+  let weightedFractionSum = 0;
+  let totalWeight = 0;
+
+  for (let i = 0; i < count; i++) {
+    const knownSize = entryTotalBytes[i];
+    const weight = knownSize > 0 ? knownSize : avgKnownSize;
+    const fraction = entryFinished[i]
+      ? 1
+      : knownSize > 0
+        ? Math.min(0.99, entryLoadedBytes[i] / knownSize)
+        : 0;
+    weightedFractionSum += weight * fraction;
+    totalWeight += weight;
+  }
+
+  const rawPercent = totalWeight > 0 ? (weightedFractionSum / totalWeight) * 100 : 0;
+  return {
+    downloadedBytes: totalLoaded,
+    totalBytes: Math.max(totalLoaded, totalKnown),
+    percent: Math.min(99, Math.floor(rawPercent)),
+    completedFiles,
+  };
+}
+
 function emitPreloadSnapshot(
   partial?: Partial<AssetPreloadSnapshot>,
-  allowPreFlightReset = false,
+  allowProgressReset = false,
 ): void {
   const nowMs = performance.now();
   const { speedKBps, isSlow } = computeRollingSpeedKBps(nowMs);
+  const metrics = computeDynamicMetrics();
 
-  const requestedTotal = partial?.totalBytes ?? currentSnapshot.totalBytes;
-  const nextTotal = allowPreFlightReset
-    ? Math.max(1, requestedTotal)
-    : Math.max(currentSnapshot.totalBytes, requestedTotal);
-  const rawDownloaded = partial?.downloadedBytes ?? currentSnapshot.downloadedBytes;
-  const nextDownloaded = Math.min(
-    nextTotal,
-    Math.max(currentSnapshot.downloadedBytes, rawDownloaded),
-  );
   const nextDone = partial?.done ?? currentSnapshot.done;
-  const rawPercent =
-    nextTotal > 0 ? (nextDownloaded / nextTotal) * 100 : 0;
+  const nextStage: AssetPreloadStage = nextDone
+    ? 'done'
+    : (partial?.stage ?? currentSnapshot.stage);
+
+  const nextDownloaded =
+    partial?.downloadedBytes ??
+    (allowProgressReset
+      ? metrics.downloadedBytes
+      : Math.max(currentSnapshot.downloadedBytes, metrics.downloadedBytes));
+  const nextTotal = Math.max(
+    nextDownloaded,
+    partial?.totalBytes ?? metrics.totalBytes,
+    allowProgressReset ? 0 : currentSnapshot.totalBytes,
+  );
+  const rawPercent = partial?.percent ?? metrics.percent;
   const percent = nextDone
     ? 100
-    : Math.min(99, Math.max(currentSnapshot.percent, Math.floor(rawPercent)));
+    : allowProgressReset
+      ? Math.min(99, rawPercent)
+      : Math.min(99, Math.max(currentSnapshot.percent, rawPercent));
 
   currentSnapshot = {
     downloadedBytes: nextDone ? nextTotal : nextDownloaded,
     totalBytes: nextTotal,
     percent,
     speedKBps,
-    isSlowConnection: nextDone ? false : isSlow,
-    completedFiles: partial?.completedFiles ?? currentSnapshot.completedFiles,
-    totalFiles: partial?.totalFiles ?? currentSnapshot.totalFiles,
+    isSlowConnection:
+      nextDone || nextStage === 'failed' ? false : isSlow,
+    completedFiles: partial?.completedFiles ?? metrics.completedFiles,
+    totalFiles: partial?.totalFiles ?? ACTIVE_ASSET_MANIFEST.length,
+    stage: nextStage,
+    retryAttempt: partial?.retryAttempt ?? currentSnapshot.retryAttempt,
+    maxRetries: partial?.maxRetries ?? currentSnapshot.maxRetries,
+    failedCount: partial?.failedCount ?? currentSnapshot.failedCount,
+    failedUrls: partial?.failedUrls ?? currentSnapshot.failedUrls,
     done: nextDone,
   };
 
@@ -423,7 +423,7 @@ export function getAssetPreloadSnapshot(): AssetPreloadSnapshot {
 
 /**
  * Returns a fresh cloned `ArrayBuffer` for a preloaded asset URL (safe for `AudioContext.decodeAudioData`,
- * which detaches its input buffer), or `null` if the asset was an optional 404.
+ * which detaches its input buffer), or `null` if the asset is not cached.
  */
 export function getCachedAssetBytes(url: string): ArrayBuffer | null {
   const path = normalizeAssetPath(url);
@@ -468,25 +468,42 @@ export function getCachedAssetBlobUrl(url: string): string | null {
   return objectUrl;
 }
 
+/**
+ * Reports whether an asset path is known to be absent (either failed optional probe
+ * or an unrecorded audio/video path not present in the active project manifest).
+ */
 export function isAssetKnownMissing(url: string): boolean {
-  return missingAssetUrls.has(normalizeAssetPath(url));
+  const path = normalizeAssetPath(url);
+  if (missingAssetUrls.has(path)) return true;
+  if (
+    (path.startsWith('/audio/') || path.startsWith('/video/')) &&
+    !ACTIVE_ASSET_URL_SET.has(path)
+  ) {
+    return true;
+  }
+  return false;
 }
 
-async function resolvePreFlightAssetSizes(): Promise<number[]> {
-  const resolved = FULL_ASSET_MANIFEST.map((entry) => entry.expectedBytes);
-  const indices = FULL_ASSET_MANIFEST.map((_, idx) => idx);
-  const concurrency = 16;
+/**
+ * Non-blocking parallel HEAD probe that discovers actual server `Content-Length` headers
+ * for active assets concurrently with GET streaming so real-time total MB & weighted %
+ * stabilize immediately without delaying downloads.
+ */
+async function probeActiveAssetSizes(): Promise<void> {
+  const indices = ACTIVE_ASSET_MANIFEST.map((_, idx) => idx);
+  const concurrency = 12;
 
   const runProbeWorker = async () => {
     while (indices.length > 0) {
       const idx = indices.shift();
       if (idx === undefined) break;
-      const entry = FULL_ASSET_MANIFEST[idx];
-      const path = normalizeAssetPath(entry.url);
+      if (entryTotalBytes[idx] > 0 || entryFinished[idx]) continue;
 
+      const path = normalizeAssetPath(ACTIVE_ASSET_MANIFEST[idx].url);
       const existing = cachedBlobs.get(path);
-      if (existing) {
-        resolved[idx] = existing.size;
+      if (existing && existing.size > 0) {
+        entryTotalBytes[idx] = existing.size;
+        emitPreloadSnapshot();
         continue;
       }
 
@@ -494,7 +511,7 @@ async function resolvePreFlightAssetSizes(): Promise<number[]> {
         typeof AbortController !== 'undefined' ? new AbortController() : null;
       const timeoutId =
         controller && typeof window !== 'undefined'
-          ? window.setTimeout(() => controller.abort(), 550)
+          ? window.setTimeout(() => controller.abort(), 650)
           : null;
 
       try {
@@ -502,18 +519,28 @@ async function resolvePreFlightAssetSizes(): Promise<number[]> {
           method: 'HEAD',
           signal: controller?.signal,
         });
-        const contentType = res.headers.get('content-type') ?? '';
+        const contentType = (res.headers.get('content-type') ?? '').toLowerCase();
         if (!res.ok || contentType.includes('text/html')) {
-          resolved[idx] = 0;
           continue;
         }
         const lenHeader = res.headers.get('content-length');
         const parsedLen = lenHeader ? parseInt(lenHeader, 10) : NaN;
+        const contentEncoding = (res.headers.get('content-encoding') ?? '')
+          .trim()
+          .toLowerCase();
+        const isIdentityEncoding = !contentEncoding || contentEncoding === 'identity';
+
         if (Number.isFinite(parsedLen) && parsedLen > 0) {
-          resolved[idx] = parsedLen;
+          if (entryTotalBytes[idx] === 0) {
+            entryTotalBytes[idx] = parsedLen;
+          }
+          if (isIdentityEncoding) {
+            expectedContentLengthByUrl.set(path, parsedLen);
+          }
+          emitPreloadSnapshot();
         }
       } catch {
-        // Keep manifest expectedBytes fallback when HEAD is unsupported or times out
+        // Ignore HEAD failures; GET headers will still report real sizes
       } finally {
         if (timeoutId !== null && typeof window !== 'undefined') {
           window.clearTimeout(timeoutId);
@@ -527,28 +554,85 @@ async function resolvePreFlightAssetSizes(): Promise<number[]> {
     probeWorkers.push(runProbeWorker());
   }
   await Promise.all(probeWorkers);
-  return resolved;
+}
+
+function delayMs(ms: number): Promise<void> {
+  if (ms <= 0 || typeof window === 'undefined') return Promise.resolve();
+  return new Promise((resolve) => {
+    window.setTimeout(resolve, ms);
+  });
+}
+
+function isValidDecodedImage(img: HTMLImageElement | null | undefined): img is HTMLImageElement {
+  return Boolean(img && img.complete && img.naturalWidth > 0 && img.naturalHeight > 0);
+}
+
+function evictCachedAsset(url: string): void {
+  const path = normalizeAssetPath(url);
+  cachedUint8Arrays.delete(path);
+  cachedBlobs.delete(path);
+  expectedContentLengthByUrl.delete(path);
+  missingAssetUrls.delete(path);
+
+  const existingBlobUrl = cachedBlobUrls.get(path);
+  if (existingBlobUrl) {
+    try {
+      URL.revokeObjectURL(existingBlobUrl);
+    } catch {
+      // Ignore revoke error
+    }
+    cachedBlobUrls.delete(path);
+  }
+
+  if (path === normalizeAssetPath(MIRROR_ENDING_REFLECTION_URL)) {
+    preloadedMirrorEndingImage = null;
+    mirrorPreloadPromise = null;
+  }
+  if (PUZZLE_CANVAS_IMAGE_URLS.includes(path)) {
+    preloadedPuzzleCanvasImages.delete(path);
+    puzzleCanvasPreloadPromise = null;
+  }
+  if (HALLWAY_PAINTING_IMAGE_URLS.includes(path)) {
+    preloadedHallwayPaintingImages.delete(path);
+    hallwayPaintingPreloadPromise = null;
+  }
+  extraDecodedImages.delete(path);
+
+  if (activeCacheStorage) {
+    void activeCacheStorage.delete(path).catch(() => {});
+  }
 }
 
 async function streamDownloadSingleAsset(
   entry: PreloadAssetEntry,
-  initialExpectedBytes: number,
-  onChunkBytes: (deltaBytes: number) => void,
-  onMeasuredEntryBytes: (measuredBytes: number) => void,
+  index: number,
   cacheStorage: Cache | null,
+  bypassHttpCache = false,
 ): Promise<Blob | null> {
   const path = normalizeAssetPath(entry.url);
-  const existing = cachedBlobs.get(path);
-  if (existing) {
-    onMeasuredEntryBytes(existing.size);
-    return existing;
+  if (!bypassHttpCache) {
+    const existing = cachedBlobs.get(path);
+    if (existing && existing.size > 0) {
+      entryLoadedBytes[index] = existing.size;
+      entryTotalBytes[index] = existing.size;
+      entryFinished[index] = true;
+      emitPreloadSnapshot();
+      return existing;
+    }
+  }
+
+  missingAssetUrls.delete(path);
+  entryLoadedBytes[index] = 0;
+  entryFinished[index] = false;
+
+  const inFlight = inFlightDownloads.get(path);
+  if (inFlight) {
+    return inFlight;
   }
 
   const downloadTask = (async (): Promise<Blob | null> => {
-    let targetExpected = initialExpectedBytes;
     const controller =
       typeof AbortController !== 'undefined' ? new AbortController() : null;
-    let timedOut = false;
     let inactivityTimerId: number | null = null;
     let hardTimeoutId: number | null = null;
 
@@ -558,7 +642,6 @@ async function streamDownloadSingleAsset(
         window.clearTimeout(inactivityTimerId);
       }
       inactivityTimerId = window.setTimeout(() => {
-        timedOut = true;
         try {
           controller.abort();
         } catch {
@@ -570,7 +653,6 @@ async function streamDownloadSingleAsset(
     if (controller && typeof window !== 'undefined') {
       resetInactivityTimer();
       hardTimeoutId = window.setTimeout(() => {
-        timedOut = true;
         try {
           controller.abort();
         } catch {
@@ -582,32 +664,48 @@ async function streamDownloadSingleAsset(
     try {
       const response = await nativeFetch(path, {
         signal: controller?.signal,
+        cache: bypassHttpCache ? 'no-store' : 'default',
       });
       resetInactivityTimer();
 
       if (!response.ok) {
-        missingAssetUrls.add(path);
-        onMeasuredEntryBytes(0);
         return null;
       }
 
-      const contentType = response.headers.get('content-type') ?? '';
-      // Vite SPA fallback returns index.html (text/html) for nonexistent optional files
-      if (contentType.includes('text/html')) {
-        missingAssetUrls.add(path);
-        onMeasuredEntryBytes(0);
+      const contentType = (response.headers.get('content-type') ?? '').toLowerCase();
+      // Vite SPA fallback returns index.html (text/html) for missing files
+      if (contentType.includes('text/html') || contentType.startsWith('text/')) {
         return null;
       }
 
       const contentLengthHeader = response.headers.get('content-length');
       const headerBytes = contentLengthHeader ? parseInt(contentLengthHeader, 10) : NaN;
-      if (Number.isFinite(headerBytes) && headerBytes > 0 && headerBytes !== targetExpected) {
-        targetExpected = headerBytes;
-        onMeasuredEntryBytes(headerBytes);
+      const contentEncoding = (response.headers.get('content-encoding') ?? '')
+        .trim()
+        .toLowerCase();
+      const isIdentityEncoding = !contentEncoding || contentEncoding === 'identity';
+
+      if (Number.isFinite(headerBytes) && headerBytes > 0) {
+        if (isIdentityEncoding) {
+          expectedContentLengthByUrl.set(path, headerBytes);
+        }
+        entryTotalBytes[index] = Math.max(entryTotalBytes[index], headerBytes);
+        emitPreloadSnapshot();
       }
 
       const mimeType = contentType.split(';')[0].trim() || getMimeTypeForUrl(path);
       let combinedBytes: Uint8Array;
+
+      const pushChunkProgress = (chunkLen: number) => {
+        if (chunkLen <= 0) return;
+        const nowMs = performance.now();
+        throughputWindow.push({ timestampMs: nowMs, bytes: chunkLen });
+        entryLoadedBytes[index] += chunkLen;
+        if (entryTotalBytes[index] > 0 && entryLoadedBytes[index] > entryTotalBytes[index]) {
+          entryTotalBytes[index] = entryLoadedBytes[index];
+        }
+        emitPreloadSnapshot();
+      };
 
       if (response.body && typeof response.body.getReader === 'function') {
         const reader = response.body.getReader();
@@ -621,7 +719,7 @@ async function streamDownloadSingleAsset(
           if (value && value.byteLength > 0) {
             chunks.push(value);
             receivedLength += value.byteLength;
-            onChunkBytes(value.byteLength);
+            pushChunkProgress(value.byteLength);
           }
         }
 
@@ -634,20 +732,41 @@ async function streamDownloadSingleAsset(
       } else {
         const ab = await response.arrayBuffer();
         combinedBytes = new Uint8Array(ab);
-        onChunkBytes(combinedBytes.byteLength);
+        pushChunkProgress(combinedBytes.byteLength);
       }
 
-      // Reconcile actual stream length against tracked entry total
-      if (combinedBytes.byteLength !== targetExpected) {
-        onMeasuredEntryBytes(combinedBytes.byteLength);
+      // Reject empty or truncated downloads before caching
+      if (combinedBytes.byteLength <= 0) {
+        entryLoadedBytes[index] = 0;
+        return null;
       }
+
+      if (
+        isIdentityEncoding &&
+        Number.isFinite(headerBytes) &&
+        headerBytes > 0 &&
+        combinedBytes.byteLength !== headerBytes
+      ) {
+        entryLoadedBytes[index] = 0;
+        return null;
+      }
+
+      entryLoadedBytes[index] = combinedBytes.byteLength;
+      entryTotalBytes[index] = combinedBytes.byteLength;
+      entryFinished[index] = true;
 
       const blob = new Blob([combinedBytes.buffer as ArrayBuffer], { type: mimeType });
-      cachedUint8Arrays.set(path, combinedBytes);
+      // Keep raw Uint8Array copies strictly for WebAudio files (< audio decode path) so large
+      // video/image assets do not occupy duplicate buffers in mobile RAM alongside their Blob.
+      if (entry.category === 'audio' || entry.category === 'voice') {
+        cachedUint8Arrays.set(path, combinedBytes);
+      }
       cachedBlobs.set(path, blob);
       if (!cachedBlobUrls.has(path)) {
         cachedBlobUrls.set(path, URL.createObjectURL(blob));
       }
+
+      emitPreloadSnapshot();
 
       if (cacheStorage) {
         void cacheStorage
@@ -666,10 +785,7 @@ async function streamDownloadSingleAsset(
 
       return blob;
     } catch {
-      if (!timedOut) {
-        missingAssetUrls.add(path);
-      }
-      onMeasuredEntryBytes(0);
+      entryLoadedBytes[index] = 0;
       return null;
     } finally {
       if (typeof window !== 'undefined') {
@@ -684,11 +800,245 @@ async function streamDownloadSingleAsset(
   return downloadTask;
 }
 
+function getDecodedImageForPath(path: string): HTMLImageElement | null {
+  if (path === normalizeAssetPath(MIRROR_ENDING_REFLECTION_URL)) {
+    return preloadedMirrorEndingImage;
+  }
+  if (PUZZLE_CANVAS_IMAGE_URLS.includes(path)) {
+    return preloadedPuzzleCanvasImages.get(path) ?? null;
+  }
+  if (HALLWAY_PAINTING_IMAGE_URLS.includes(path)) {
+    return preloadedHallwayPaintingImages.get(path) ?? null;
+  }
+  return extraDecodedImages.get(path) ?? null;
+}
+
+async function ensureDecodedImageForUrl(url: string): Promise<HTMLImageElement | null> {
+  const path = normalizeAssetPath(url);
+  const existingImg = getDecodedImageForPath(path);
+  if (isValidDecodedImage(existingImg)) {
+    return existingImg;
+  }
+
+  const blobUrl = getCachedAssetBlobUrl(path);
+  if (!blobUrl) {
+    return null;
+  }
+
+  const loaded = await loadImageElement(blobUrl);
+  if (!loaded) {
+    return null;
+  }
+  await decodeImageWithTimeout(loaded);
+  if (!isValidDecodedImage(loaded)) {
+    return null;
+  }
+
+  if (path === normalizeAssetPath(MIRROR_ENDING_REFLECTION_URL)) {
+    preloadedMirrorEndingImage = loaded;
+    mirrorReadyListeners.forEach((cb) => {
+      try {
+        cb(loaded);
+      } catch {
+        // Ignore callback error
+      }
+    });
+    mirrorReadyListeners.clear();
+  } else if (PUZZLE_CANVAS_IMAGE_URLS.includes(path)) {
+    preloadedPuzzleCanvasImages.set(path, loaded);
+  } else if (HALLWAY_PAINTING_IMAGE_URLS.includes(path)) {
+    preloadedHallwayPaintingImages.set(path, loaded);
+  } else {
+    extraDecodedImages.set(path, loaded);
+  }
+
+  return loaded;
+}
+
+async function collectIncompleteActiveEntries(): Promise<
+  Array<{ entry: PreloadAssetEntry; index: number }>
+> {
+  const incomplete: Array<{ entry: PreloadAssetEntry; index: number }> = [];
+
+  for (let index = 0; index < ACTIVE_ASSET_MANIFEST.length; index++) {
+    const entry = ACTIVE_ASSET_MANIFEST[index];
+    const path = normalizeAssetPath(entry.url);
+    const blob = cachedBlobs.get(path);
+    if (!blob || blob.size <= 0) {
+      incomplete.push({ entry, index });
+      continue;
+    }
+
+    const expectedLen = expectedContentLengthByUrl.get(path);
+    if (expectedLen !== undefined && expectedLen > 0 && blob.size !== expectedLen) {
+      incomplete.push({ entry, index });
+      continue;
+    }
+
+    if (entry.category === 'audio' || entry.category === 'voice') {
+      const bytes = cachedUint8Arrays.get(path);
+      if (!bytes || bytes.byteLength <= 0 || bytes.byteLength !== blob.size) {
+        incomplete.push({ entry, index });
+        continue;
+      }
+    }
+
+    if (entry.category === 'image') {
+      let decoded = getDecodedImageForPath(path);
+      if (!isValidDecodedImage(decoded)) {
+        decoded = await ensureDecodedImageForUrl(path);
+      }
+      if (!isValidDecodedImage(decoded)) {
+        incomplete.push({ entry, index });
+        continue;
+      }
+    }
+  }
+
+  return incomplete;
+}
+
+function stopRollingMonitor(): void {
+  if (rollingMonitorInterval !== null && typeof window !== 'undefined') {
+    window.clearInterval(rollingMonitorInterval);
+    rollingMonitorInterval = null;
+  }
+}
+
+function ensureRollingMonitor(): void {
+  if (typeof window === 'undefined' || rollingMonitorInterval !== null) return;
+  rollingMonitorInterval = window.setInterval(() => {
+    if (currentSnapshot.done || currentSnapshot.stage === 'failed') {
+      stopRollingMonitor();
+      return;
+    }
+    emitPreloadSnapshot();
+  }, 250);
+}
+
+async function runCompletionCallbacks(): Promise<void> {
+  // Run registered post-download tasks (e.g. upfront decoding of < 400KB SFX and voice lines)
+  // Guarded with a bounded timeout so suspended iOS WebKit AudioContexts never stall loading completion.
+  for (const task of completionCallbacks) {
+    try {
+      await Promise.race([
+        Promise.resolve(task()),
+        delayMs(8_000),
+      ]);
+    } catch {
+      // Ignore individual decode failure
+    }
+  }
+}
+
+async function runVerificationAndRetryLoop(): Promise<AssetPreloadSnapshot> {
+  const totalActiveCount = ACTIVE_ASSET_MANIFEST.length;
+
+  emitPreloadSnapshot({
+    stage: 'verifying',
+    retryAttempt: 0,
+    maxRetries: MAX_AUTO_RETRIES,
+    failedCount: 0,
+    failedUrls: [],
+  });
+
+  // Brief yield so the verification status renders cleanly before checking
+  await delayMs(90);
+
+  let incomplete = await collectIncompleteActiveEntries();
+  let attempt = 0;
+
+  while (incomplete.length > 0 && attempt < MAX_AUTO_RETRIES) {
+    attempt += 1;
+    emitPreloadSnapshot({
+      stage: 'retrying',
+      retryAttempt: attempt,
+      maxRetries: MAX_AUTO_RETRIES,
+      failedCount: incomplete.length,
+      failedUrls: incomplete.map((item) => item.entry.url),
+      completedFiles: Math.max(0, totalActiveCount - incomplete.length),
+    });
+
+    await delayMs(700 * attempt);
+
+    const retryQueue = [...incomplete];
+    for (let i = 0; i < retryQueue.length; i++) {
+      const { entry, index } = retryQueue[i];
+      entryLoadedBytes[index] = 0;
+      entryFinished[index] = false;
+      evictCachedAsset(entry.url);
+    }
+
+    const retryConcurrency = Math.min(3, retryQueue.length);
+    const runRetryWorker = async () => {
+      while (retryQueue.length > 0) {
+        const nextItem = retryQueue.shift();
+        if (!nextItem) break;
+        const { entry, index } = nextItem;
+        const downloadedBlob = await streamDownloadSingleAsset(
+          entry,
+          index,
+          activeCacheStorage,
+          true,
+        );
+        if (downloadedBlob && entry.category === 'image') {
+          await ensureDecodedImageForUrl(entry.url);
+        }
+      }
+    };
+
+    const retryWorkers: Promise<void>[] = [];
+    for (let i = 0; i < retryConcurrency; i++) {
+      retryWorkers.push(runRetryWorker());
+    }
+    await Promise.all(retryWorkers);
+
+    emitPreloadSnapshot({
+      stage: 'verifying',
+      retryAttempt: attempt,
+      maxRetries: MAX_AUTO_RETRIES,
+    });
+    incomplete = await collectIncompleteActiveEntries();
+  }
+
+  if (incomplete.length === 0) {
+    await runCompletionCallbacks();
+    stopRollingMonitor();
+    const metrics = computeDynamicMetrics();
+    emitPreloadSnapshot({
+      downloadedBytes: metrics.totalBytes,
+      totalBytes: metrics.totalBytes,
+      completedFiles: totalActiveCount,
+      totalFiles: totalActiveCount,
+      stage: 'done',
+      retryAttempt: 0,
+      maxRetries: MAX_AUTO_RETRIES,
+      failedCount: 0,
+      failedUrls: [],
+      done: true,
+    });
+    return currentSnapshot;
+  }
+
+  stopRollingMonitor();
+  emitPreloadSnapshot({
+    stage: 'failed',
+    retryAttempt: attempt,
+    maxRetries: MAX_AUTO_RETRIES,
+    failedCount: incomplete.length,
+    failedUrls: incomplete.map((item) => item.entry.url),
+    completedFiles: Math.max(0, totalActiveCount - incomplete.length),
+    totalFiles: totalActiveCount,
+    done: false,
+  });
+  return currentSnapshot;
+}
+
 /**
- * Starts (or returns the active singleton promise for) the 100% full-asset initial preload.
- * Resolves exact pre-flight Content-Length sizes up front, streams every file via
- * `fetch()` + `ReadableStream`, tracks monotonic byte progress and rolling 3-second
- * download throughput, and decodes short `< 400KB` SFX/voice buffers before completing.
+ * Starts (or returns the active singleton promise for) the full active-asset initial preload.
+ * Dynamically discovers active assets, probes real Content-Length totals asynchronously,
+ * streams every file via `fetch()` + `ReadableStream`, verifies active assets for completeness
+ * and valid image decoding, and retries only incomplete/failed files automatically.
  */
 export function startFullAssetPreload(): Promise<AssetPreloadSnapshot> {
   installAssetFetchInterceptor();
@@ -701,105 +1051,60 @@ export function startFullAssetPreload(): Promise<AssetPreloadSnapshot> {
   emitPreloadSnapshot(
     {
       downloadedBytes: 0,
-      totalBytes: INITIAL_TOTAL_BYTES,
+      totalBytes: 0,
+      percent: 0,
+      completedFiles: 0,
+      totalFiles: ACTIVE_ASSET_MANIFEST.length,
+      stage: 'downloading',
+      retryAttempt: 0,
+      maxRetries: MAX_AUTO_RETRIES,
+      failedCount: 0,
+      failedUrls: [],
     },
     true,
   );
 
   fullPreloadPromise = (async (): Promise<AssetPreloadSnapshot> => {
-    const preFlightSizes = await resolvePreFlightAssetSizes();
-    const entryMeasuredBytes = [...preFlightSizes];
-    const preFlightTotal = Math.max(
-      1,
-      entryMeasuredBytes.reduce((sum, bytes) => sum + bytes, 0),
-    );
-
-    let runningDownloadedBytes = 0;
-    let runningTotalBytes = preFlightTotal;
-    let completedCount = 0;
-
-    preloadStartedAtMs = performance.now();
-    emitPreloadSnapshot(
-      {
+    if (ACTIVE_ASSET_MANIFEST.length === 0) {
+      await runCompletionCallbacks();
+      emitPreloadSnapshot({
         downloadedBytes: 0,
-        totalBytes: runningTotalBytes,
-      },
-      true,
-    );
-
-    if (typeof window !== 'undefined' && rollingMonitorInterval === null) {
-      rollingMonitorInterval = window.setInterval(() => {
-        if (currentSnapshot.done) {
-          if (rollingMonitorInterval !== null) {
-            window.clearInterval(rollingMonitorInterval);
-            rollingMonitorInterval = null;
-          }
-          return;
-        }
-        emitPreloadSnapshot();
-      }, 250);
+        totalBytes: 0,
+        completedFiles: 0,
+        totalFiles: 0,
+        stage: 'done',
+        done: true,
+      });
+      return currentSnapshot;
     }
 
-    let cacheStorage: Cache | null = null;
-    if (typeof window !== 'undefined' && 'caches' in window) {
-      try {
-        cacheStorage = await window.caches.open('cheshm-full-assets-v1');
-      } catch {
-        cacheStorage = null;
-      }
+    ensureRollingMonitor();
+
+    if (typeof window !== 'undefined' && 'caches' in window && !activeCacheStorage) {
+      void window.caches
+        .open('cheshm-full-assets-v1')
+        .then((opened) => {
+          activeCacheStorage = opened;
+        })
+        .catch(() => {
+          activeCacheStorage = null;
+        });
     }
 
-    const onChunkBytes = (deltaBytes: number) => {
-      const nowMs = performance.now();
-      runningDownloadedBytes += deltaBytes;
-      throughputWindow.push({ timestampMs: nowMs, bytes: deltaBytes });
-      const clampedDownloaded = Math.min(runningTotalBytes, runningDownloadedBytes);
-      emitPreloadSnapshot({
-        downloadedBytes: clampedDownloaded,
-        totalBytes: runningTotalBytes,
-      });
-    };
+    // Fire-and-forget non-blocking HEAD discovery so totalBytes stabilizes dynamically
+    // from live Content-Length headers without delaying GET stream workers.
+    const headDiscoveryPromise = probeActiveAssetSizes();
 
-    const updateMeasuredEntryBytes = (index: number, measuredBytes: number) => {
-      entryMeasuredBytes[index] = Math.max(0, measuredBytes);
-      let newlyMeasuredTotal = 0;
-      for (let i = 0; i < entryMeasuredBytes.length; i++) {
-        newlyMeasuredTotal += entryMeasuredBytes[i];
-      }
-      // Enforce monotonic totalBytes so the displayed MB total never shrinks mid-load
-      runningTotalBytes = Math.max(
-        runningTotalBytes,
-        runningDownloadedBytes,
-        newlyMeasuredTotal,
-      );
-      emitPreloadSnapshot({
-        downloadedBytes: Math.min(runningTotalBytes, runningDownloadedBytes),
-        totalBytes: runningTotalBytes,
-      });
-    };
-
-    // Concurrent worker pool (4 parallel streams) for smooth byte-level progress
-    const queue = FULL_ASSET_MANIFEST.map((entry, index) => ({ entry, index }));
-    const concurrency = 4;
+    // Concurrent worker pool (4 parallel GET streams) for smooth byte-level progress
+    const queue = ACTIVE_ASSET_MANIFEST.map((entry, index) => ({ entry, index }));
+    const concurrency = Math.min(4, queue.length);
 
     const runWorker = async () => {
       while (queue.length > 0) {
         const nextItem = queue.shift();
         if (!nextItem) break;
         const { entry, index } = nextItem;
-        await streamDownloadSingleAsset(
-          entry,
-          preFlightSizes[index],
-          onChunkBytes,
-          (measuredBytes) => updateMeasuredEntryBytes(index, measuredBytes),
-          cacheStorage,
-        );
-        completedCount += 1;
-        emitPreloadSnapshot({
-          downloadedBytes: Math.min(runningTotalBytes, runningDownloadedBytes),
-          totalBytes: runningTotalBytes,
-          completedFiles: completedCount,
-        });
+        await streamDownloadSingleAsset(entry, index, activeCacheStorage);
       }
     };
 
@@ -807,7 +1112,7 @@ export function startFullAssetPreload(): Promise<AssetPreloadSnapshot> {
     for (let i = 0; i < concurrency; i++) {
       workers.push(runWorker());
     }
-    await Promise.all(workers);
+    await Promise.all([...workers, headDiscoveryPromise]);
 
     // Prepare the Mirror Ending Reflection, Act 1 4-canvas, and Hallway painting HTMLImageElements from cached Blob URLs
     await Promise.all([
@@ -816,41 +1121,43 @@ export function startFullAssetPreload(): Promise<AssetPreloadSnapshot> {
       preloadHallwayPaintingImages(),
     ]);
 
-    // Run registered post-download tasks (e.g. upfront decoding of < 400KB SFX and voice lines)
-    // Guarded with a bounded timeout so suspended iOS WebKit AudioContexts never stall loading completion.
-    for (const task of completionCallbacks) {
-      try {
-        await Promise.race([
-          Promise.resolve(task()),
-          new Promise<void>((resolve) => {
-            if (typeof window !== 'undefined') {
-              window.setTimeout(resolve, 8_000);
-            } else {
-              resolve();
-            }
-          }),
-        ]);
-      } catch {
-        // Ignore individual decode failure
-      }
-    }
-
-    if (rollingMonitorInterval !== null && typeof window !== 'undefined') {
-      window.clearInterval(rollingMonitorInterval);
-      rollingMonitorInterval = null;
-    }
-
-    emitPreloadSnapshot({
-      downloadedBytes: runningTotalBytes,
-      totalBytes: runningTotalBytes,
-      completedFiles: FULL_ASSET_MANIFEST.length,
-      done: true,
-    });
-
-    return currentSnapshot;
+    return runVerificationAndRetryLoop();
   })();
 
   return fullPreloadPromise;
+}
+
+/**
+ * Manually retries ONLY the active assets that failed or decoded incomplete
+ * after the automatic retry pass. Keeps already-verified cached files intact.
+ */
+export function retryFailedAssetPreload(): Promise<AssetPreloadSnapshot> {
+  if (currentSnapshot.done) {
+    return Promise.resolve(currentSnapshot);
+  }
+  if (!fullPreloadPromise) {
+    return startFullAssetPreload();
+  }
+  if (manualRetryPromise) {
+    return manualRetryPromise;
+  }
+
+  preloadStartedAtMs = performance.now();
+  ensureRollingMonitor();
+
+  manualRetryPromise = (async () => {
+    try {
+      await fullPreloadPromise;
+      if (currentSnapshot.done) {
+        return currentSnapshot;
+      }
+      return await runVerificationAndRetryLoop();
+    } finally {
+      manualRetryPromise = null;
+    }
+  })();
+
+  return manualRetryPromise;
 }
 
 function loadImageElement(src: string): Promise<HTMLImageElement | null> {
@@ -915,7 +1222,10 @@ async function decodeImageWithTimeout(img: HTMLImageElement, timeoutMs = 2_500):
  * backed directly by the preloaded Blob URL when available so zero extra network requests occur.
  */
 export function preloadMirrorEndingReflectionImage(): Promise<HTMLImageElement | null> {
-  if (preloadedMirrorEndingImage) {
+  if (!ACTIVE_ASSET_URL_SET.has(normalizeAssetPath(MIRROR_ENDING_REFLECTION_URL))) {
+    return Promise.resolve(null);
+  }
+  if (isValidDecodedImage(preloadedMirrorEndingImage)) {
     return Promise.resolve(preloadedMirrorEndingImage);
   }
   if (mirrorPreloadPromise) {
@@ -928,17 +1238,20 @@ export function preloadMirrorEndingReflectionImage(): Promise<HTMLImageElement |
     const loaded = await loadImageElement(targetSrc);
     if (loaded) {
       await decodeImageWithTimeout(loaded);
-      preloadedMirrorEndingImage = loaded;
-      mirrorReadyListeners.forEach((cb) => {
-        try {
-          cb(loaded);
-        } catch {
-          // Ignore callback error
-        }
-      });
-      mirrorReadyListeners.clear();
-      return loaded;
+      if (isValidDecodedImage(loaded)) {
+        preloadedMirrorEndingImage = loaded;
+        mirrorReadyListeners.forEach((cb) => {
+          try {
+            cb(loaded);
+          } catch {
+            // Ignore callback error
+          }
+        });
+        mirrorReadyListeners.clear();
+        return loaded;
+      }
     }
+    mirrorPreloadPromise = null;
     return null;
   })();
 
@@ -946,11 +1259,11 @@ export function preloadMirrorEndingReflectionImage(): Promise<HTMLImageElement |
 }
 
 export function getPreloadedMirrorEndingImage(): HTMLImageElement | null {
-  return preloadedMirrorEndingImage;
+  return isValidDecodedImage(preloadedMirrorEndingImage) ? preloadedMirrorEndingImage : null;
 }
 
 export function onMirrorEndingImageReady(callback: (img: HTMLImageElement) => void): () => void {
-  if (preloadedMirrorEndingImage) {
+  if (isValidDecodedImage(preloadedMirrorEndingImage)) {
     callback(preloadedMirrorEndingImage);
     return () => {};
   }
@@ -962,51 +1275,79 @@ export function onMirrorEndingImageReady(callback: (img: HTMLImageElement) => vo
 }
 
 export function preloadPuzzleCanvasImages(): Promise<void> {
+  if (PUZZLE_CANVAS_IMAGE_URLS.length === 0) {
+    return Promise.resolve();
+  }
   if (puzzleCanvasPreloadPromise) {
     return puzzleCanvasPreloadPromise;
   }
 
-  puzzleCanvasPreloadPromise = Promise.all(
-    PUZZLE_CANVAS_IMAGE_URLS.map(async (url) => {
-      if (preloadedPuzzleCanvasImages.has(url)) return;
-      const blobUrl = getCachedAssetBlobUrl(url);
-      const targetSrc = blobUrl ?? url;
-      const loaded = await loadImageElement(targetSrc);
-      if (loaded) {
-        await decodeImageWithTimeout(loaded);
-        preloadedPuzzleCanvasImages.set(url, loaded);
-      }
-    }),
-  ).then(() => undefined);
+  puzzleCanvasPreloadPromise = (async () => {
+    let allValid = true;
+    await Promise.all(
+      PUZZLE_CANVAS_IMAGE_URLS.map(async (url) => {
+        if (isValidDecodedImage(preloadedPuzzleCanvasImages.get(url))) return;
+        const blobUrl = getCachedAssetBlobUrl(url);
+        const targetSrc = blobUrl ?? url;
+        const loaded = await loadImageElement(targetSrc);
+        if (loaded) {
+          await decodeImageWithTimeout(loaded);
+          if (isValidDecodedImage(loaded)) {
+            preloadedPuzzleCanvasImages.set(url, loaded);
+            return;
+          }
+        }
+        allValid = false;
+      }),
+    );
+    if (!allValid) {
+      puzzleCanvasPreloadPromise = null;
+    }
+  })();
 
   return puzzleCanvasPreloadPromise;
 }
 
 export function getPreloadedPuzzleCanvasImage(url: string): HTMLImageElement | null {
-  return preloadedPuzzleCanvasImages.get(url) ?? null;
+  const img = preloadedPuzzleCanvasImages.get(url);
+  return isValidDecodedImage(img) ? img : null;
 }
 
 export function preloadHallwayPaintingImages(): Promise<void> {
+  if (HALLWAY_PAINTING_IMAGE_URLS.length === 0) {
+    return Promise.resolve();
+  }
   if (hallwayPaintingPreloadPromise) {
     return hallwayPaintingPreloadPromise;
   }
 
-  hallwayPaintingPreloadPromise = Promise.all(
-    HALLWAY_PAINTING_IMAGE_URLS.map(async (url) => {
-      if (preloadedHallwayPaintingImages.has(url)) return;
-      const blobUrl = getCachedAssetBlobUrl(url);
-      const targetSrc = blobUrl ?? url;
-      const loaded = await loadImageElement(targetSrc);
-      if (loaded) {
-        await decodeImageWithTimeout(loaded);
-        preloadedHallwayPaintingImages.set(url, loaded);
-      }
-    }),
-  ).then(() => undefined);
+  hallwayPaintingPreloadPromise = (async () => {
+    let allValid = true;
+    await Promise.all(
+      HALLWAY_PAINTING_IMAGE_URLS.map(async (url) => {
+        if (isValidDecodedImage(preloadedHallwayPaintingImages.get(url))) return;
+        const blobUrl = getCachedAssetBlobUrl(url);
+        const targetSrc = blobUrl ?? url;
+        const loaded = await loadImageElement(targetSrc);
+        if (loaded) {
+          await decodeImageWithTimeout(loaded);
+          if (isValidDecodedImage(loaded)) {
+            preloadedHallwayPaintingImages.set(url, loaded);
+            return;
+          }
+        }
+        allValid = false;
+      }),
+    );
+    if (!allValid) {
+      hallwayPaintingPreloadPromise = null;
+    }
+  })();
 
   return hallwayPaintingPreloadPromise;
 }
 
 export function getPreloadedHallwayPaintingImage(url: string): HTMLImageElement | null {
-  return preloadedHallwayPaintingImages.get(url) ?? null;
+  const img = preloadedHallwayPaintingImages.get(url);
+  return isValidDecodedImage(img) ? img : null;
 }

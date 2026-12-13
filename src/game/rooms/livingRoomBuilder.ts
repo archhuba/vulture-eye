@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { getCachedAssetBlobUrl } from '../core/assetPreloader';
 import { soundManager } from '../core/soundManager';
 import { GRAPHICS_TIER_PROFILES } from '../core/graphicsQuality';
 import type { ProceduralTexturePack } from '../textures';
@@ -108,6 +109,7 @@ export interface LivingRoomCctvCallbacks {
 
 export interface LivingRoomCctvController {
   playCctvVideo: (audioOpts?: { muted?: boolean; volume?: number }) => Promise<boolean>;
+  warmUpCctvVideo: (renderer?: THREE.WebGLRenderer) => void;
   pauseCctvVideo: () => void;
   resumeCctvVideo: () => void;
   setCctvAudio: (audioOpts: { muted: boolean; volume: number }) => void;
@@ -131,6 +133,13 @@ export function setLivingRoomCctvCallbacks(
   callbacks: LivingRoomCctvCallbacks,
 ): void {
   getCctvController(livingRoomGroup)?.setCallbacks(callbacks);
+}
+
+export function warmUpLivingRoomCctvVideo(
+  livingRoomGroup: THREE.Group | undefined,
+  renderer?: THREE.WebGLRenderer,
+): void {
+  getCctvController(livingRoomGroup)?.warmUpCctvVideo(renderer);
 }
 
 export function playLivingRoomCctvVideo(
@@ -1340,11 +1349,21 @@ export function buildLivingRoom(
   tvCabinet.castShadow = true;
   tvGroup.add(tvCabinet);
 
+  const crtOffTex = new THREE.DataTexture(new Uint8Array([5, 7, 10, 255]), 1, 1);
+  crtOffTex.colorSpace = THREE.SRGBColorSpace;
+  crtOffTex.minFilter = THREE.LinearFilter;
+  crtOffTex.magFilter = THREE.LinearFilter;
+  crtOffTex.generateMipmaps = false;
+  crtOffTex.needsUpdate = true;
+
+  // Keep emissiveMap permanently bound (swapping only Texture instances, never null <-> Texture)
+  // so crtMat NEVER triggers mid-game WebGL shader recompilations when TV/static/CCTV toggles.
   const crtMat = new THREE.MeshStandardMaterial({
     color: 0x05070a,
     roughness: 0.14,
     metalness: 0.25,
     emissive: 0x000000,
+    emissiveMap: crtOffTex,
     emissiveIntensity: 0,
   });
 
@@ -1684,6 +1703,8 @@ export function buildLivingRoom(
   let menuDoorPreview = false;
   let menuTvPreview = false;
 
+  let cctvWarmupAttempted = false;
+
   const turnOffCrtScreenImmediate = () => {
     crtShutoffAnimTimer = -1;
     cctvSilhouetteActive = false;
@@ -1692,14 +1713,12 @@ export function buildLivingRoom(
       crtShutoffTex = null;
     }
     crtShutoffCanvas = null;
-    crtMat.map = null;
-    crtMat.emissiveMap = null;
+    crtMat.emissiveMap = crtOffTex;
     crtMat.color.setHex(0x05070a);
     crtMat.emissive.setHex(0x000000);
     crtMat.emissiveIntensity = 0;
     crtMat.roughness = 0.14;
     crtMat.metalness = 0.25;
-    crtMat.needsUpdate = true;
     crtLight.intensity = 0;
   };
 
@@ -1721,13 +1740,11 @@ export function buildLivingRoom(
       crtShutoffTex.generateMipmaps = false;
     }
     crtShutoffAnimTimer = 0;
-    crtMat.map = crtShutoffTex;
     crtMat.emissiveMap = crtShutoffTex;
-    crtMat.color.setHex(0xffffff);
+    crtMat.color.setHex(0x0d1016);
     crtMat.emissive.setHex(0xdceaff);
     crtMat.emissiveIntensity = 1.05;
     crtMat.roughness = 0.22;
-    crtMat.needsUpdate = true;
   };
 
   const checkCctvDoorCreakTrigger = () => {
@@ -1758,13 +1775,11 @@ export function buildLivingRoom(
     if (cctvHoldStaticAfterEnd) {
       tvPoweredOn = true;
       textures.updateCrtStatic(0, cctvSilhouetteActive, true);
-      crtMat.map = textures.crtStaticTexture;
       crtMat.emissiveMap = textures.crtStaticTexture;
-      crtMat.color.setHex(0xffffff);
+      crtMat.color.setHex(0x0c0e14);
       crtMat.emissive.setHex(0xdce6f2);
       crtMat.emissiveIntensity = roomBlackout ? 0 : cctvSilhouetteActive ? 1.05 : 0.92;
       crtMat.roughness = 0.38;
-      crtMat.needsUpdate = true;
       crtLight.intensity = roomBlackout ? 0 : cctvSilhouetteActive ? 0.65 : 0.55;
       return;
     }
@@ -1793,14 +1808,12 @@ export function buildLivingRoom(
         }
       }
       textures.updateCrtStatic(0, true, true);
-      crtMat.map = textures.crtStaticTexture;
       crtMat.emissiveMap = textures.crtStaticTexture;
-      crtMat.color.setHex(0xffffff);
+      crtMat.color.setHex(0x0c0e14);
       crtMat.emissive.setHex(0xdce6f2);
       crtMat.emissiveIntensity = roomBlackout ? 0 : 1.08;
       crtMat.roughness = 0.34;
       crtMat.metalness = 0.06;
-      crtMat.needsUpdate = true;
       crtLight.intensity = roomBlackout ? 0 : 0.68;
     }
   };
@@ -1846,8 +1859,10 @@ export function buildLivingRoom(
     }
     if (typeof document === 'undefined') return null;
 
+    const resolvedVideoUrl =
+      getCachedAssetBlobUrl('/video/old_man_cctv.mp4') ?? '/video/old_man_cctv.mp4';
     const video = document.createElement('video');
-    video.src = '/video/old_man_cctv.mp4';
+    video.src = resolvedVideoUrl;
     video.crossOrigin = 'anonymous';
     video.loop = false;
     video.playsInline = true;
@@ -1873,8 +1888,33 @@ export function buildLivingRoom(
     return { video, texture: vTex };
   };
 
-  // Preload /video/old_man_cctv.mp4 cleanly in the background while keeping CRT static until triggered
-  ensureCctvVideoTexture();
+  const warmUpCctvVideo = (renderer?: THREE.WebGLRenderer) => {
+    if (cctvDisposed || cctvWarmupAttempted) return;
+    cctvWarmupAttempted = true;
+    const media = ensureCctvVideoTexture();
+    if (!media) return;
+    const { video, texture } = media;
+    const uploadFirstFrame = () => {
+      if (cctvDisposed || cctvActive) return;
+      if (renderer && video.readyState >= 2) {
+        try {
+          renderer.initTexture(texture);
+        } catch {
+          // Ignore WebGL texture init errors before frame decode
+        }
+      }
+    };
+    if (video.readyState >= 2) {
+      uploadFirstFrame();
+    } else {
+      video.addEventListener('loadeddata', uploadFirstFrame, { once: true });
+      try {
+        video.load();
+      } catch {
+        // Ignore transient video load warning
+      }
+    }
+  };
 
   const playCctvVideo = async (_audioOpts?: { muted?: boolean; volume?: number }): Promise<boolean> => {
     if (cctvDisposed || hasPlayedCctvVideo || cctvEnded || cctvPlayStarting) {
@@ -1899,14 +1939,12 @@ export function buildLivingRoom(
     cctvActive = true;
     tvPoweredOn = true;
 
-    crtMat.map = texture;
     crtMat.emissiveMap = texture;
-    crtMat.color.setHex(0xffffff);
+    crtMat.color.setHex(0x0c0e14);
     crtMat.emissive.setHex(0xffffff);
     crtMat.emissiveIntensity = roomBlackout ? 0 : 1.05;
     crtMat.roughness = 0.26;
     crtMat.metalness = 0.04;
-    crtMat.needsUpdate = true;
 
     crtLight.intensity = roomBlackout ? 0 : 0.72;
 
@@ -1973,11 +2011,8 @@ export function buildLivingRoom(
     }
     crtShutoffCanvas = null;
 
-    if (crtMat.map) {
-      crtMat.map = null;
-      crtMat.emissiveMap = null;
-      crtMat.needsUpdate = true;
-    }
+    crtMat.emissiveMap = crtOffTex;
+    crtOffTex.dispose();
   };
 
   const setMenuEyeHover = (hovering: boolean, activeInMenu: boolean) => {
@@ -1997,13 +2032,11 @@ export function buildLivingRoom(
     menuTvPreview = active;
     if (tvPoweredOn || cctvActive || hasPlayedCctvVideo || cctvEnded) return;
     if (active) {
-      crtMat.map = textures.crtStaticTexture;
       crtMat.emissiveMap = textures.crtStaticTexture;
-      crtMat.color.setHex(0xd8e4f0);
+      crtMat.color.setHex(0x0c0e14);
       crtMat.emissive.setHex(0x9fb8d4);
-      crtMat.emissiveIntensity = 0.48;
+      crtMat.emissiveIntensity = 0.56;
       crtMat.roughness = 0.36;
-      crtMat.needsUpdate = true;
       crtLight.intensity = roomBlackout ? 0 : 0.32;
     } else {
       turnOffCrtScreenImmediate();
@@ -2014,13 +2047,11 @@ export function buildLivingRoom(
     if (cctvActive || hasPlayedCctvVideo || cctvEnded) return false;
     if (tvPoweredOn) return false;
     tvPoweredOn = true;
-    crtMat.map = textures.crtStaticTexture;
     crtMat.emissiveMap = textures.crtStaticTexture;
-    crtMat.color.setHex(0xffffff);
+    crtMat.color.setHex(0x0c0e14);
     crtMat.emissive.setHex(0xd8e4f0);
-    crtMat.emissiveIntensity = 0.9;
+    crtMat.emissiveIntensity = 0.96;
     crtMat.roughness = 0.45;
-    crtMat.needsUpdate = true;
     crtLight.intensity = roomBlackout ? 0 : 0.5;
     return true;
   };
@@ -2450,6 +2481,7 @@ export function buildLivingRoom(
   const disposeExitDoor = () => {
     setFireplaceAudioActive(false);
     soundManager.detachFromObject(hearthGroup);
+    disposeCctvVideo();
     puzzleBox.dispose();
     oilCan.dispose();
     boxProxyMat.dispose();
@@ -2463,6 +2495,7 @@ export function buildLivingRoom(
   livingRoomGroup.userData.setFireplaceAudioActive = setFireplaceAudioActive;
   livingRoomGroup.userData.cctvController = {
     playCctvVideo,
+    warmUpCctvVideo,
     pauseCctvVideo,
     resumeCctvVideo,
     setCctvAudio,

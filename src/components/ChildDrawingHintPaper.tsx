@@ -1,4 +1,5 @@
 import React, { useId } from 'react';
+import { HINT_PUZZLE_MAX_LEVELS } from '../game/core/hintSystem';
 import { COPY } from '../game/localization';
 import type { HintPuzzleId, Language } from '../game/types';
 
@@ -351,7 +352,7 @@ function renderHintScene(
       );
     }
 
-    /* ==================== PUZZLE 2: LIVING ROOM 4 PAINTINGS (3 LEVELS) ==================== */
+    /* ==================== PUZZLE 2: LIVING ROOM 4 PAINTINGS (4 LEVELS) ==================== */
     case 'living_room_paintings': {
       if (level === 1) {
         return (
@@ -446,11 +447,12 @@ function renderHintScene(
         );
       }
 
-      // Level 3: Unified nature landscape showing ALL 4 subjects in their exact orientations:
-      // Seed/sprout on ground, worm crawling horizontally, bird flying upward toward moon,
-      // and upside-down shot vulture falling downward with red blood drops dripping down!
-      return (
-        <g>
+      if (level === 3) {
+        // Level 3: Unified nature landscape showing ALL 4 subjects in their exact orientations:
+        // Seed/sprout on ground, worm crawling horizontally, bird flying upward toward moon,
+        // and upside-down shot vulture falling downward with red blood drops dripping down!
+        return (
+          <g>
           {/* Sky moon in upper-left */}
           <path
             d="M78 24 C62 28 60 52 78 56 C69 50 69 30 78 24 Z"
@@ -530,6 +532,143 @@ function renderHintScene(
             {/* Little downward red fall arrow beside vulture */}
             <path d="M112 76 V116 M105 108 L112 118 L119 108" fill="none" stroke={CRAYON.red} strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
           </g>
+        </g>
+        );
+      }
+
+      // Level 4: Painting/frame with double-headed arrow pointing between the
+      // bottom-left side of the painting/frame and "چرخه طبیعت", plus clear world-logic note.
+      if (level === 4) {
+        return (
+          <g>
+            {/* Hand-drawn wooden painting frame on right */}
+            <rect x="206" y="16" width="144" height="108" fill={CRAYON.softBrown} stroke={CRAYON.brown} strokeWidth="3.8" />
+            <rect x="218" y="28" width="120" height="84" fill="#FBF3E0" stroke={CRAYON.charcoal} strokeWidth="2.1" />
+            {/* Subtle sketched nature horizon inside canvas so it clearly reads as a painting */}
+            <path d="M232 66 Q268 48 302 64 Q318 70 330 62" fill="none" stroke={CRAYON.green} strokeWidth="2" opacity="0.45" strokeLinecap="round" />
+            <circle cx="310" cy="44" r="7" fill={CRAYON.softOchre} stroke={CRAYON.ochre} strokeWidth="1.8" opacity="0.6" />
+
+            {/* Highlighted bottom-left corner/side of the painting */}
+            <circle cx="232" cy="99" r="9.5" fill={CRAYON.softRed} stroke={CRAYON.red} strokeWidth="2.8" />
+            <circle cx="232" cy="99" r="3" fill={CRAYON.red} />
+
+            {/* Bold double-headed arrow (↔) linking "چرخه طبیعت" and bottom-left side of painting */}
+            <path
+              d="M132 95 Q173 91 214 99"
+              fill="none"
+              stroke={CRAYON.red}
+              strokeWidth="3.8"
+              strokeLinecap="round"
+            />
+            {/* Arrowhead pointing right toward bottom-left side of painting/frame */}
+            <path
+              d="M201 91 L215 99 L200 106"
+              fill="none"
+              stroke={CRAYON.red}
+              strokeWidth="3.8"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+            {/* Arrowhead pointing left toward "چرخه طبیعت" */}
+            <path
+              d="M145 87 L131 95 L146 102"
+              fill="none"
+              stroke={CRAYON.red}
+              strokeWidth="3.8"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+
+            {/* Warm hand-drawn crayon badge frame around "چرخه طبیعت" */}
+            <rect
+              x="20"
+              y="72"
+              width="106"
+              height="44"
+              rx="6"
+              fill={CRAYON.softOchre}
+              stroke={CRAYON.ochre}
+              strokeWidth="2.4"
+            />
+
+            {/* Crayon-bordered note box at the bottom for the orientation instruction */}
+            <rect
+              x="16"
+              y="136"
+              width="348"
+              height="52"
+              rx="5"
+              fill={CRAYON.softBlue}
+              stroke={CRAYON.blue}
+              strokeWidth="2.2"
+              strokeDasharray="6 3"
+            />
+          </g>
+        );
+      }
+
+      // Level 5 (Final Hint): Bilingual Cycle of Nature / world-logic painting orientation card
+      return (
+        <g>
+          {/* Hand-drawn wooden painting frame on right */}
+          <rect x="216" y="16" width="138" height="106" fill={CRAYON.softBrown} stroke={CRAYON.brown} strokeWidth="3.8" />
+          <rect x="228" y="28" width="114" height="82" fill="#FBF3E0" stroke={CRAYON.charcoal} strokeWidth="2.1" />
+          <path d="M240 66 Q274 48 306 64 Q320 70 332 62" fill="none" stroke={CRAYON.green} strokeWidth="2" opacity="0.45" strokeLinecap="round" />
+          <circle cx="314" cy="44" r="7" fill={CRAYON.softOchre} stroke={CRAYON.ochre} strokeWidth="1.8" opacity="0.6" />
+
+          {/* Highlighted bottom-left side/corner of the painting */}
+          <circle cx="242" cy="98" r="9.5" fill={CRAYON.softRed} stroke={CRAYON.red} strokeWidth="2.8" />
+          <circle cx="242" cy="98" r="3" fill={CRAYON.red} />
+
+          {/* Bold red double-headed arrow (↔) between badge and bottom-left side of painting */}
+          <path
+            d="M136 95 Q176 91 218 98"
+            fill="none"
+            stroke={CRAYON.red}
+            strokeWidth="3.8"
+            strokeLinecap="round"
+          />
+          <path
+            d="M205 90 L219 98 L204 105"
+            fill="none"
+            stroke={CRAYON.red}
+            strokeWidth="3.8"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <path
+            d="M149 87 L135 95 L150 102"
+            fill="none"
+            stroke={CRAYON.red}
+            strokeWidth="3.8"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+
+          {/* Crayon badge frame on left for "چرخه طبیعت" / "Cycle of Nature" */}
+          <rect
+            x="16"
+            y="72"
+            width="114"
+            height="44"
+            rx="6"
+            fill={CRAYON.softOchre}
+            stroke={CRAYON.ochre}
+            strokeWidth="2.4"
+          />
+
+          {/* Bottom dashed crayon note box */}
+          <rect
+            x="16"
+            y="136"
+            width="348"
+            height="52"
+            rx="5"
+            fill={CRAYON.softBlue}
+            stroke={CRAYON.blue}
+            strokeWidth="2.2"
+            strokeDasharray="6 3"
+          />
         </g>
       );
     }
@@ -669,48 +808,121 @@ function renderHintScene(
       }
 
       // Level 4: Pure visual drawing of archive book with vulture emblem on its SIDE COVER (SPINE) containing cassette & key + 3 torn paper scraps
+      if (level === 4) {
+        return (
+          <g>
+            {/* Left: Thick book standing at angle showing its SPINE with vulture crest */}
+            <g transform="translate(24 22)">
+              {/* Book spine (side cover) highlighted */}
+              <path d="M16 14 L52 6 L54 146 L18 152 Z" fill={CRAYON.softRed} stroke={CRAYON.red} strokeWidth="3.2" />
+              {/* Front cover angled back */}
+              <path d="M52 6 L136 22 L134 156 L54 146 Z" fill={CRAYON.softBrown} stroke={CRAYON.brown} strokeWidth="2.8" />
+              {/* Vulture emblem drawn clearly on the SPINE */}
+              <path d="M22 68 Q35 54 48 68 Q35 76 22 68 Z" fill="none" stroke={CRAYON.charcoal} strokeWidth="2.6" />
+              <path d="M25 78 Q35 66 45 78" fill="none" stroke={CRAYON.charcoal} strokeWidth="2.4" />
+              <circle cx="35" cy="66" r="3" fill={CRAYON.red} />
+              {/* Pointer arrow explicitly to the spine */}
+              <path d="M0 74 H13" stroke={CRAYON.red} strokeWidth="3.6" strokeLinecap="round" />
+              <path d="M7 68 L14 74 L7 80" fill="none" stroke={CRAYON.red} strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round" />
+              {/* Open hollow interior peek: Cassette Tape + Key inside */}
+              <rect x="66" y="42" width="54" height="36" rx="2" fill="#FBF3E0" stroke={CRAYON.blue} strokeWidth="2.4" />
+              <circle cx="82" cy="60" r="6" fill="none" stroke={CRAYON.charcoal} strokeWidth="2" />
+              <circle cx="104" cy="60" r="6" fill="none" stroke={CRAYON.charcoal} strokeWidth="2" />
+              <line x1="88" y1="60" x2="98" y2="60" stroke={CRAYON.red} strokeWidth="2" />
+              {/* Rusty key underneath cassette */}
+              <circle cx="79" cy="108" r="9" fill={CRAYON.softOchre} stroke={CRAYON.ochre} strokeWidth="2.8" />
+              <line x1="88" y1="108" x2="119" y2="108" stroke={CRAYON.ochre} strokeWidth="3.2" strokeLinecap="round" />
+              <path d="M108 108 V118 M116 108 V116" stroke={CRAYON.ochre} strokeWidth="2.8" strokeLinecap="round" />
+            </g>
+
+            {/* Right: 3 torn paper scraps (purely visual, no text) */}
+            <g transform="translate(198 24)">
+              {/* Scrap 1 */}
+              <path d="M18 22 L72 18 L76 54 L54 58 L44 50 L22 58 Z" fill="#FBF3E0" stroke={CRAYON.charcoal} strokeWidth="2.6" />
+              <path d="M28 32 H62 M28 42 H54" stroke={CRAYON.blue} strokeWidth="2" strokeLinecap="round" />
+              {/* Scrap 2 */}
+              <path d="M98 34 L152 30 L154 68 L128 72 L114 63 L96 70 Z" fill="#FBF3E0" stroke={CRAYON.charcoal} strokeWidth="2.6" />
+              <path d="M106 44 H140 M106 54 H134" stroke={CRAYON.blue} strokeWidth="2" strokeLinecap="round" />
+              {/* Scrap 3 */}
+              <path d="M56 96 L112 92 L116 130 L90 134 L76 125 L54 132 Z" fill="#FBF3E0" stroke={CRAYON.charcoal} strokeWidth="2.6" />
+              <path d="M66 108 H102 M66 118 H94" stroke={CRAYON.blue} strokeWidth="2" strokeLinecap="round" />
+              {/* Red pointer arrows showing scraps join toward book */}
+              <path d="M44 64 Q26 92 6 100" fill="none" stroke={CRAYON.red} strokeWidth="3" strokeDasharray="5 3" strokeLinecap="round" />
+              <path d="M54 114 L8 102" fill="none" stroke={CRAYON.red} strokeWidth="3" strokeLinecap="round" />
+              <path d="M18 96 L6 102 L16 110" fill="none" stroke={CRAYON.red} strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
+            </g>
+          </g>
+        );
+      }
+
+      // Level 5 (Final Hint): Bookshelf with tilted vulture-crest book -> opened hollow cavity holding Kitchen Key + Cassette Tape
       return (
         <g>
-          {/* Left: Thick book standing at angle showing its SPINE with vulture crest */}
-          <g transform="translate(24 22)">
-            {/* Book spine (side cover) highlighted */}
-            <path d="M16 14 L52 6 L54 146 L18 152 Z" fill={CRAYON.softRed} stroke={CRAYON.red} strokeWidth="3.2" />
-            {/* Front cover angled back */}
-            <path d="M52 6 L136 22 L134 156 L54 146 Z" fill={CRAYON.softBrown} stroke={CRAYON.brown} strokeWidth="2.8" />
-            {/* Vulture emblem drawn clearly on the SPINE */}
-            <path d="M22 68 Q35 54 48 68 Q35 76 22 68 Z" fill="none" stroke={CRAYON.charcoal} strokeWidth="2.6" />
-            <path d="M25 78 Q35 66 45 78" fill="none" stroke={CRAYON.charcoal} strokeWidth="2.4" />
-            <circle cx="35" cy="66" r="3" fill={CRAYON.red} />
-            {/* Pointer arrow explicitly to the spine */}
-            <path d="M0 74 H13" stroke={CRAYON.red} strokeWidth="3.6" strokeLinecap="round" />
-            <path d="M7 68 L14 74 L7 80" fill="none" stroke={CRAYON.red} strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round" />
-            {/* Open hollow interior peek: Cassette Tape + Key inside */}
-            <rect x="66" y="42" width="54" height="36" rx="2" fill="#FBF3E0" stroke={CRAYON.blue} strokeWidth="2.4" />
-            <circle cx="82" cy="60" r="6" fill="none" stroke={CRAYON.charcoal} strokeWidth="2" />
-            <circle cx="104" cy="60" r="6" fill="none" stroke={CRAYON.charcoal} strokeWidth="2" />
-            <line x1="88" y1="60" x2="98" y2="60" stroke={CRAYON.red} strokeWidth="2" />
-            {/* Rusty key underneath cassette */}
-            <circle cx="79" cy="108" r="9" fill={CRAYON.softOchre} stroke={CRAYON.ochre} strokeWidth="2.8" />
-            <line x1="88" y1="108" x2="119" y2="108" stroke={CRAYON.ochre} strokeWidth="3.2" strokeLinecap="round" />
-            <path d="M108 108 V118 M116 108 V116" stroke={CRAYON.ochre} strokeWidth="2.8" strokeLinecap="round" />
+          {/* Left: Wooden bookshelf with rows of books */}
+          <g transform="translate(18 14)">
+            <rect x="0" y="0" width="144" height="120" rx="3" fill={CRAYON.softBrown} stroke={CRAYON.brown} strokeWidth="3" />
+            {/* Shelf planks */}
+            <line x1="2" y1="60" x2="142" y2="60" stroke={CRAYON.brown} strokeWidth="3.2" />
+            <line x1="2" y1="114" x2="142" y2="114" stroke={CRAYON.brown} strokeWidth="3.2" />
+            {/* Top row books */}
+            <rect x="10" y="14" width="16" height="44" fill={CRAYON.softBlue} stroke={CRAYON.charcoal} strokeWidth="2" />
+            <rect x="28" y="18" width="14" height="40" fill={CRAYON.softOchre} stroke={CRAYON.charcoal} strokeWidth="2" />
+            <rect x="44" y="16" width="15" height="42" fill={CRAYON.softGreen} stroke={CRAYON.charcoal} strokeWidth="2" />
+            {/* Standout tilted book with Vulture crest on spine */}
+            <g transform="translate(68 10) rotate(-10 11 24)">
+              <rect x="0" y="0" width="22" height="48" fill={CRAYON.softRed} stroke={CRAYON.red} strokeWidth="2.8" />
+              <path d="M4 22 Q11 14 18 22" fill="none" stroke={CRAYON.charcoal} strokeWidth="2.2" strokeLinecap="round" />
+              <path d="M6 27 Q11 21 16 27" fill="none" stroke={CRAYON.charcoal} strokeWidth="2" strokeLinecap="round" />
+              <circle cx="11" cy="18" r="2.2" fill={CRAYON.red} />
+            </g>
+            <rect x="102" y="15" width="16" height="43" fill="#E9D7B7" stroke={CRAYON.charcoal} strokeWidth="2" />
+            <rect x="120" y="19" width="14" height="39" fill={CRAYON.softBlue} stroke={CRAYON.charcoal} strokeWidth="2" />
+            {/* Bottom row books */}
+            <rect x="12" y="68" width="18" height="44" fill="#E9D7B7" stroke={CRAYON.charcoal} strokeWidth="2" />
+            <rect x="33" y="72" width="15" height="40" fill={CRAYON.softBlue} stroke={CRAYON.charcoal} strokeWidth="2" />
+            <rect x="52" y="70" width="17" height="42" fill={CRAYON.softGreen} stroke={CRAYON.charcoal} strokeWidth="2" />
+            <rect x="74" y="74" width="16" height="38" fill={CRAYON.softOchre} stroke={CRAYON.charcoal} strokeWidth="2" />
+            <rect x="94" y="69" width="18" height="43" fill="#E9D7B7" stroke={CRAYON.charcoal} strokeWidth="2" />
+            <rect x="115" y="73" width="16" height="39" fill={CRAYON.softBlue} stroke={CRAYON.charcoal} strokeWidth="2" />
+            {/* Bold red arrow pointing straight at the tilted Vulture book */}
+            <path d="M138 6 Q116 2 96 14" fill="none" stroke={CRAYON.red} strokeWidth="3.6" strokeLinecap="round" />
+            <path d="M107 17 L94 15 L101 4" fill="none" stroke={CRAYON.red} strokeWidth="3.4" strokeLinecap="round" strokeLinejoin="round" />
           </g>
 
-          {/* Right: 3 torn paper scraps (purely visual, no text) */}
-          <g transform="translate(198 24)">
-            {/* Scrap 1 */}
-            <path d="M18 22 L72 18 L76 54 L54 58 L44 50 L22 58 Z" fill="#FBF3E0" stroke={CRAYON.charcoal} strokeWidth="2.6" />
-            <path d="M28 32 H62 M28 42 H54" stroke={CRAYON.blue} strokeWidth="2" strokeLinecap="round" />
-            {/* Scrap 2 */}
-            <path d="M98 34 L152 30 L154 68 L128 72 L114 63 L96 70 Z" fill="#FBF3E0" stroke={CRAYON.charcoal} strokeWidth="2.6" />
-            <path d="M106 44 H140 M106 54 H134" stroke={CRAYON.blue} strokeWidth="2" strokeLinecap="round" />
-            {/* Scrap 3 */}
-            <path d="M56 96 L112 92 L116 130 L90 134 L76 125 L54 132 Z" fill="#FBF3E0" stroke={CRAYON.charcoal} strokeWidth="2.6" />
-            <path d="M66 108 H102 M66 118 H94" stroke={CRAYON.blue} strokeWidth="2" strokeLinecap="round" />
-            {/* Red pointer arrows showing scraps join toward book */}
-            <path d="M44 64 Q26 92 6 100" fill="none" stroke={CRAYON.red} strokeWidth="3" strokeDasharray="5 3" strokeLinecap="round" />
-            <path d="M54 114 L8 102" fill="none" stroke={CRAYON.red} strokeWidth="3" strokeLinecap="round" />
-            <path d="M18 96 L6 102 L16 110" fill="none" stroke={CRAYON.red} strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
+          {/* Transition red arrow to opened hollow book */}
+          <path d="M168 74 H198" stroke={CRAYON.red} strokeWidth="3.8" strokeLinecap="round" />
+          <path d="M188 64 L200 74 L188 84" fill="none" stroke={CRAYON.red} strokeWidth="3.8" strokeLinecap="round" strokeLinejoin="round" />
+
+          {/* Right: Hollow book opened flat revealing Kitchen Key + Cassette Tape inside cavity */}
+          <g transform="translate(206 16)">
+            <rect x="0" y="0" width="156" height="116" rx="4" fill={CRAYON.softBrown} stroke={CRAYON.brown} strokeWidth="3" />
+            <rect x="8" y="8" width="140" height="100" rx="2" fill="#FBF3E0" stroke={CRAYON.charcoal} strokeWidth="2" />
+            {/* Carved rectangular hollow page cavity */}
+            <rect x="20" y="18" width="116" height="80" rx="3" fill="#E6D2AE" stroke={CRAYON.red} strokeWidth="2.4" strokeDasharray="5 3" />
+            {/* Cassette Tape inside top half of cavity */}
+            <rect x="44" y="25" width="68" height="32" rx="2" fill="#FBF3E0" stroke={CRAYON.blue} strokeWidth="2.4" />
+            <circle cx="64" cy="41" r="6" fill="none" stroke={CRAYON.charcoal} strokeWidth="2" />
+            <circle cx="92" cy="41" r="6" fill="none" stroke={CRAYON.charcoal} strokeWidth="2" />
+            <line x1="70" y1="41" x2="86" y2="41" stroke={CRAYON.red} strokeWidth="2" />
+            {/* Rusty Kitchen Key inside bottom half of cavity */}
+            <circle cx="52" cy="76" r="10" fill={CRAYON.softOchre} stroke={CRAYON.ochre} strokeWidth="3" />
+            <circle cx="52" cy="76" r="3.2" fill="#E6D2AE" stroke={CRAYON.ochre} strokeWidth="1.6" />
+            <line x1="62" y1="76" x2="112" y2="76" stroke={CRAYON.ochre} strokeWidth="3.6" strokeLinecap="round" />
+            <path d="M98 76 V87 M108 76 V85" stroke={CRAYON.ochre} strokeWidth="3" strokeLinecap="round" />
           </g>
+
+          {/* Bottom crayon caption box */}
+          <rect
+            x="16"
+            y="142"
+            width="348"
+            height="46"
+            rx="5"
+            fill={CRAYON.softOchre}
+            stroke={CRAYON.ochre}
+            strokeWidth="2.2"
+            strokeDasharray="6 3"
+          />
         </g>
       );
     }
@@ -939,33 +1151,88 @@ function renderHintScene(
       }
 
       // Level 4: Pawn promotion to Queen + Rook sweeping top row -> red X over toppled Black King (no text!)
+      if (level === 4) {
+        return (
+          <g>
+            {/* Left: Pawn marching up -> Queen Crown */}
+            <g transform="translate(36 30)">
+              <circle cx="34" cy="112" r="9" fill="#FFFFFF" stroke={CRAYON.blue} strokeWidth="2.8" />
+              <path d="M22 140 Q34 122 46 140 Z" fill="#FFFFFF" stroke={CRAYON.blue} strokeWidth="2.8" />
+              <path d="M34 96 V46" stroke={CRAYON.blue} strokeWidth="4" strokeLinecap="round" />
+              <path d="M24 58 L34 42 L44 58" fill="none" stroke={CRAYON.blue} strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" />
+              {/* Golden Queen crown at top */}
+              <path d="M12 34 L18 12 L28 24 L34 8 L40 24 L50 12 L56 34 Z" fill={CRAYON.softOchre} stroke={CRAYON.ochre} strokeWidth="2.8" />
+            </g>
+
+            {/* Center: Rook sweeping right */}
+            <g transform="translate(124 72)">
+              <path d="M6 40 V12 H14 V18 H22 V12 H30 V18 H38 V12 H44 V40 Z" fill="#FFFFFF" stroke={CRAYON.blue} strokeWidth="2.8" />
+              <path d="M56 26 H122" stroke={CRAYON.red} strokeWidth="4.4" strokeLinecap="round" />
+              <path d="M108 14 L126 26 L108 38" fill="none" stroke={CRAYON.red} strokeWidth="4.4" strokeLinecap="round" strokeLinejoin="round" />
+            </g>
+
+            {/* Right: Fallen Black King crossed out with bold red X (no text) */}
+            <g transform="translate(264 56)">
+              <g transform="rotate(34 40 44)">
+                <path d="M16 66 L24 30 L40 44 L56 30 L64 66 Z" fill={CRAYON.charcoal} stroke={CRAYON.charcoal} strokeWidth="3" />
+                <path d="M40 12 V30 M32 20 H48" stroke={CRAYON.charcoal} strokeWidth="3.4" strokeLinecap="round" />
+              </g>
+              <path d="M10 14 L78 82 M78 14 L10 82" stroke={CRAYON.red} strokeWidth="5.2" strokeLinecap="round" />
+            </g>
+          </g>
+        );
+      }
+
+      // Level 5 (Final Hint): Exact 2-move sequence (1: Promote Pawn to Queen, 2: Slide Rook to top rank -> Checkmate)
       return (
         <g>
-          {/* Left: Pawn marching up -> Queen Crown */}
-          <g transform="translate(36 30)">
-            <circle cx="34" cy="112" r="9" fill="#FFFFFF" stroke={CRAYON.blue} strokeWidth="2.8" />
-            <path d="M22 140 Q34 122 46 140 Z" fill="#FFFFFF" stroke={CRAYON.blue} strokeWidth="2.8" />
-            <path d="M34 96 V46" stroke={CRAYON.blue} strokeWidth="4" strokeLinecap="round" />
-            <path d="M24 58 L34 42 L44 58" fill="none" stroke={CRAYON.blue} strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" />
-            {/* Golden Queen crown at top */}
-            <path d="M12 34 L18 12 L28 24 L34 8 L40 24 L50 12 L56 34 Z" fill={CRAYON.softOchre} stroke={CRAYON.ochre} strokeWidth="2.8" />
+          {/* Step 1 Card: Pawn advances onto top promotion square -> Golden Queen */}
+          <rect x="16" y="12" width="164" height="124" rx="4" fill="#FBF3E0" stroke={CRAYON.blue} strokeWidth="2.6" />
+          <circle cx="34" cy="29" r="11" fill={CRAYON.blue} />
+          {/* Mini promotion file grid */}
+          <g transform="translate(66 20)">
+            <rect x="0" y="0" width="64" height="32" fill={CRAYON.softOchre} stroke={CRAYON.charcoal} strokeWidth="1.8" />
+            <rect x="0" y="32" width="64" height="32" fill="none" stroke={CRAYON.charcoal} strokeWidth="1.5" opacity="0.6" />
+            <rect x="0" y="64" width="64" height="36" fill="none" stroke={CRAYON.charcoal} strokeWidth="1.5" opacity="0.6" />
+            {/* Golden Queen crown on top promotion square */}
+            <path d="M18 25 L22 10 L29 18 L32 7 L35 18 L42 10 L46 25 Z" fill={CRAYON.softOchre} stroke={CRAYON.ochre} strokeWidth="2.4" />
+            {/* White Pawn at bottom advancing up */}
+            <circle cx="32" cy="75" r="6.5" fill="#FFFFFF" stroke={CRAYON.blue} strokeWidth="2.4" />
+            <path d="M23 94 Q32 80 41 94 Z" fill="#FFFFFF" stroke={CRAYON.blue} strokeWidth="2.4" />
+            {/* Upward blue promotion arrow */}
+            <path d="M32 65 V38" stroke={CRAYON.blue} strokeWidth="3.4" strokeLinecap="round" />
+            <path d="M24 46 L32 35 L40 46" fill="none" stroke={CRAYON.blue} strokeWidth="3.4" strokeLinecap="round" strokeLinejoin="round" />
           </g>
 
-          {/* Center: Rook sweeping right */}
-          <g transform="translate(124 72)">
-            <path d="M6 40 V12 H14 V18 H22 V12 H30 V18 H38 V12 H44 V40 Z" fill="#FFFFFF" stroke={CRAYON.blue} strokeWidth="2.8" />
-            <path d="M56 26 H122" stroke={CRAYON.red} strokeWidth="4.4" strokeLinecap="round" />
-            <path d="M108 14 L126 26 L108 38" fill="none" stroke={CRAYON.red} strokeWidth="4.4" strokeLinecap="round" strokeLinejoin="round" />
-          </g>
+          {/* Transition arrow between step 1 and step 2 */}
+          <path d="M183 74 H197" stroke={CRAYON.charcoal} strokeWidth="3" strokeLinecap="round" />
+          <path d="M192 68 L199 74 L192 80" fill="none" stroke={CRAYON.charcoal} strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
 
-          {/* Right: Fallen Black King crossed out with bold red X (no text) */}
-          <g transform="translate(264 56)">
-            <g transform="rotate(34 40 44)">
-              <path d="M16 66 L24 30 L40 44 L56 30 L64 66 Z" fill={CRAYON.charcoal} stroke={CRAYON.charcoal} strokeWidth="3" />
-              <path d="M40 12 V30 M32 20 H48" stroke={CRAYON.charcoal} strokeWidth="3.4" strokeLinecap="round" />
+          {/* Step 2 Card: Rook slides across top rank into Black King -> Checkmate (#) */}
+          <rect x="200" y="12" width="164" height="124" rx="4" fill="#FBF3E0" stroke={CRAYON.red} strokeWidth="2.6" />
+          <circle cx="218" cy="29" r="11" fill={CRAYON.red} />
+          {/* Mini top-ranks grid */}
+          <g transform="translate(212 48)">
+            <rect x="0" y="0" width="140" height="38" fill={CRAYON.softRed} stroke={CRAYON.charcoal} strokeWidth="1.8" />
+            <rect x="0" y="38" width="140" height="34" fill="none" stroke={CRAYON.charcoal} strokeWidth="1.5" opacity="0.55" />
+            <line x1="46" y1="0" x2="46" y2="72" stroke={CRAYON.charcoal} strokeWidth="1.4" opacity="0.45" />
+            <line x1="94" y1="0" x2="94" y2="72" stroke={CRAYON.charcoal} strokeWidth="1.4" opacity="0.45" />
+            {/* White Rook on top-left sliding right */}
+            <path d="M10 31 V12 H15 V16 H20 V12 H25 V16 H30 V12 H35 V31 Z" fill="#FFFFFF" stroke={CRAYON.blue} strokeWidth="2.3" />
+            {/* Bold red slide arrow along top rank */}
+            <path d="M40 20 H98" stroke={CRAYON.red} strokeWidth="3.6" strokeLinecap="round" />
+            <path d="M89 12 L100 20 L89 28" fill="none" stroke={CRAYON.red} strokeWidth="3.6" strokeLinecap="round" strokeLinejoin="round" />
+            {/* Black King checkmated at top-right */}
+            <g transform="translate(103 4)">
+              <path d="M4 26 L8 12 L14 18 L20 12 L24 26 Z" fill={CRAYON.charcoal} stroke={CRAYON.charcoal} strokeWidth="1.8" />
+              <path d="M14 3 V11 M10 7 H18" stroke={CRAYON.charcoal} strokeWidth="2.2" strokeLinecap="round" />
+              <path d="M2 6 L26 28 M26 6 L2 28" stroke={CRAYON.red} strokeWidth="2.6" strokeLinecap="round" />
             </g>
-            <path d="M10 14 L78 82 M78 14 L10 82" stroke={CRAYON.red} strokeWidth="5.2" strokeLinecap="round" />
           </g>
+
+          {/* Bottom step label boxes */}
+          <rect x="16" y="144" width="164" height="44" rx="4" fill={CRAYON.softBlue} stroke={CRAYON.blue} strokeWidth="2" />
+          <rect x="200" y="144" width="164" height="44" rx="4" fill={CRAYON.softRed} stroke={CRAYON.red} strokeWidth="2" />
         </g>
       );
     }
@@ -1068,58 +1335,123 @@ function renderHintScene(
       }
 
       // Level 4: ONLY the riddle lines with BOTH «دو خورشید» / "two suns" AND «دو تیغ» / "two blades" crossed out in red
+      if (level === 4) {
+        return (
+          <g>
+            <rect x="16" y="22" width="348" height="156" rx="4" fill="#FBF3E0" stroke={CRAYON.charcoal} strokeWidth="2.8" />
+            {isFa ? (
+              <g>
+                <text x="190" y="64" textAnchor="middle" direction="rtl" fontSize="13.5" fontWeight="600" fill={CRAYON.charcoal}>
+                  چو شب‌گردِ فلک بر بامِ گردون، نقاب از چهره‌ی تابان گشاید،
+                </text>
+                <text x="190" y="96" textAnchor="middle" direction="rtl" fontSize="13.5" fontWeight="600" fill={CRAYON.charcoal}>
+                  به فرمانِ دو تیغِ بی‌زبانش، زِ چشمه‌ی روشنایی خواب آید.
+                </text>
+                {/* Strikethrough directly over «دو تیغ» inside Line 2 */}
+                <path d="M236 90 L282 91" stroke={CRAYON.red} strokeWidth="3.6" strokeLinecap="round" />
+
+                {/* Crossed-out «دو خورشید» and «دو تیغ» */}
+                <text x="248" y="146" textAnchor="middle" direction="rtl" fontSize="19" fontWeight="700" fill={CRAYON.charcoal}>
+                  دو خورشید
+                </text>
+                <path d="M196 140 L300 139" stroke={CRAYON.red} strokeWidth="4" strokeLinecap="round" />
+                <path d="M202 134 L294 146" stroke={CRAYON.red} strokeWidth="2.6" strokeLinecap="round" />
+
+                <text x="122" y="146" textAnchor="middle" direction="rtl" fontSize="19" fontWeight="700" fill={CRAYON.charcoal}>
+                  دو تیغ
+                </text>
+                <path d="M84 140 L160 139" stroke={CRAYON.red} strokeWidth="4" strokeLinecap="round" />
+                <path d="M88 134 L156 146" stroke={CRAYON.red} strokeWidth="2.6" strokeLinecap="round" />
+              </g>
+            ) : (
+              <g>
+                <text x="190" y="62" textAnchor="middle" fontSize="12" fontWeight="600" fill={CRAYON.charcoal}>
+                  When the sky&apos;s night-wanderer unveils its radiant face above,
+                </text>
+                <text x="190" y="92" textAnchor="middle" fontSize="12" fontWeight="600" fill={CRAYON.charcoal}>
+                  At its two blades&apos; silent command, sleep falls from light&apos;s spring.
+                </text>
+                {/* Strikethrough directly over "two blades" inside Line 2 */}
+                <path d="M74 87 L138 87" stroke={CRAYON.red} strokeWidth="3.6" strokeLinecap="round" />
+
+                {/* Crossed-out "two suns" and "two blades" */}
+                <text x="122" y="144" textAnchor="middle" fontSize="19" fontWeight="700" fill={CRAYON.charcoal}>
+                  two suns
+                </text>
+                <path d="M76 138 L168 137" stroke={CRAYON.red} strokeWidth="4" strokeLinecap="round" />
+                <path d="M80 132 L164 144" stroke={CRAYON.red} strokeWidth="2.6" strokeLinecap="round" />
+
+                <text x="256" y="144" textAnchor="middle" fontSize="19" fontWeight="700" fill={CRAYON.charcoal}>
+                  two blades
+                </text>
+                <path d="M204 138 L308 137" stroke={CRAYON.red} strokeWidth="4" strokeLinecap="round" />
+                <path d="M208 132 L304 144" stroke={CRAYON.red} strokeWidth="2.6" strokeLinecap="round" />
+              </g>
+            )}
+          </g>
+        );
+      }
+
+      // Level 5 (Final Hint): Poem clues (Moon -> Night & Clock -> Time) pointing with Brass Lantern beam to Loose Floorboard
       return (
         <g>
-          <rect x="16" y="22" width="348" height="156" rx="4" fill="#FBF3E0" stroke={CRAYON.charcoal} strokeWidth="2.8" />
-          {isFa ? (
-            <g>
-              <text x="190" y="64" textAnchor="middle" direction="rtl" fontSize="13.5" fontWeight="600" fill={CRAYON.charcoal}>
-                چو شب‌گردِ فلک بر بامِ گردون، نقاب از چهره‌ی تابان گشاید،
-              </text>
-              <text x="190" y="96" textAnchor="middle" direction="rtl" fontSize="13.5" fontWeight="600" fill={CRAYON.charcoal}>
-                به فرمانِ دو تیغِ بی‌زبانش، زِ چشمه‌ی روشنایی خواب آید.
-              </text>
-              {/* Strikethrough directly over «دو تیغ» inside Line 2 */}
-              <path d="M236 90 L282 91" stroke={CRAYON.red} strokeWidth="3.6" strokeLinecap="round" />
+          {/* Clue Badge 1: Crescent Moon (شب / Night) */}
+          <rect x="18" y="14" width="150" height="54" rx="5" fill={CRAYON.softOchre} stroke={CRAYON.ochre} strokeWidth="2.4" />
+          <path
+            d="M52 24 C34 27 32 53 52 57 C42 50 42 30 52 24 Z"
+            fill="#FBF3E0"
+            stroke={CRAYON.ochre}
+            strokeWidth="2.6"
+          />
 
-              {/* Crossed-out «دو خورشید» and «دو تیغ» */}
-              <text x="248" y="146" textAnchor="middle" direction="rtl" fontSize="19" fontWeight="700" fill={CRAYON.charcoal}>
-                دو خورشید
-              </text>
-              <path d="M196 140 L300 139" stroke={CRAYON.red} strokeWidth="4" strokeLinecap="round" />
-              <path d="M202 134 L294 146" stroke={CRAYON.red} strokeWidth="2.6" strokeLinecap="round" />
+          {/* Clue Badge 2: Clock face at 12:00 / Midnight (زمان / Time) */}
+          <rect x="212" y="14" width="150" height="54" rx="5" fill={CRAYON.softBlue} stroke={CRAYON.blue} strokeWidth="2.4" />
+          <circle cx="334" cy="41" r="16" fill="#FBF3E0" stroke={CRAYON.blue} strokeWidth="2.4" />
+          <line x1="334" y1="41" x2="334" y2="29" stroke={CRAYON.red} strokeWidth="2.4" strokeLinecap="round" />
+          <line x1="334" y1="41" x2="334" y2="33" stroke={CRAYON.charcoal} strokeWidth="2.6" strokeLinecap="round" />
+          <circle cx="334" cy="41" r="2.2" fill={CRAYON.charcoal} />
 
-              <text x="122" y="146" textAnchor="middle" direction="rtl" fontSize="19" fontWeight="700" fill={CRAYON.charcoal}>
-                دو تیغ
-              </text>
-              <path d="M84 140 L160 139" stroke={CRAYON.red} strokeWidth="4" strokeLinecap="round" />
-              <path d="M88 134 L156 146" stroke={CRAYON.red} strokeWidth="2.6" strokeLinecap="round" />
+          {/* Two converging red crayon arrows from Night & Time clues -> Loose Floorboard */}
+          <path d="M92 70 Q114 92 146 98" fill="none" stroke={CRAYON.red} strokeWidth="3.6" strokeLinecap="round" />
+          <path d="M134 90 L148 98 L135 106" fill="none" stroke={CRAYON.red} strokeWidth="3.6" strokeLinecap="round" strokeLinejoin="round" />
+
+          <path d="M288 70 Q266 92 234 98" fill="none" stroke={CRAYON.red} strokeWidth="3.6" strokeLinecap="round" />
+          <path d="M246 90 L232 98 L245 106" fill="none" stroke={CRAYON.red} strokeWidth="3.6" strokeLinecap="round" strokeLinejoin="round" />
+
+          {/* Left: Brass Lantern casting warm beam onto the loose floorboard */}
+          <g transform="translate(22 104)">
+            {/* Lantern handle & cap */}
+            <path d="M16 14 Q26 2 36 14" fill="none" stroke={CRAYON.ochre} strokeWidth="2.6" strokeLinecap="round" />
+            <path d="M12 16 H40 L36 24 H16 Z" fill={CRAYON.softOchre} stroke={CRAYON.brown} strokeWidth="2.4" />
+            {/* Glass body + flame */}
+            <rect x="14" y="24" width="24" height="34" rx="3" fill="#FFF4C2" stroke={CRAYON.brown} strokeWidth="2.4" />
+            <path d="M26 32 Q31 40 26 48 Q21 40 26 32 Z" fill={CRAYON.ochre} stroke={CRAYON.red} strokeWidth="1.6" />
+            {/* Lantern base */}
+            <rect x="10" y="58" width="32" height="10" rx="2" fill={CRAYON.softBrown} stroke={CRAYON.brown} strokeWidth="2.4" />
+            {/* Warm beam toward floorboard */}
+            <path d="M40 28 L122 6 L122 66 L40 52 Z" fill={CRAYON.softOchre} opacity="0.7" />
+          </g>
+
+          {/* Center: Wooden floorboards with middle loose plank lifted open over dark recess */}
+          <g transform="translate(120 96)">
+            <rect x="0" y="20" width="34" height="72" fill={CRAYON.softBrown} stroke={CRAYON.brown} strokeWidth="2.4" />
+            <rect x="86" y="20" width="34" height="72" fill={CRAYON.softBrown} stroke={CRAYON.brown} strokeWidth="2.4" />
+            {/* Dark recessed cavity beneath loose board */}
+            <rect x="38" y="26" width="44" height="62" fill="rgba(42,35,30,0.42)" stroke={CRAYON.charcoal} strokeWidth="2" />
+            {/* Lifted / tilted loose floorboard */}
+            <g transform="translate(38 14) rotate(-14 22 40)">
+              <rect x="0" y="0" width="44" height="72" fill={CRAYON.softRed} stroke={CRAYON.red} strokeWidth="3" />
+              <line x1="12" y1="12" x2="12" y2="60" stroke={CRAYON.brown} strokeWidth="1.4" opacity="0.55" />
+              <line x1="30" y1="14" x2="30" y2="58" stroke={CRAYON.brown} strokeWidth="1.4" opacity="0.55" />
+              <circle cx="8" cy="10" r="2" fill={CRAYON.charcoal} />
+              <circle cx="36" cy="10" r="2" fill={CRAYON.charcoal} />
             </g>
-          ) : (
-            <g>
-              <text x="190" y="62" textAnchor="middle" fontSize="12" fontWeight="600" fill={CRAYON.charcoal}>
-                When the sky&apos;s night-wanderer unveils its radiant face above,
-              </text>
-              <text x="190" y="92" textAnchor="middle" fontSize="12" fontWeight="600" fill={CRAYON.charcoal}>
-                At its two blades&apos; silent command, sleep falls from light&apos;s spring.
-              </text>
-              {/* Strikethrough directly over "two blades" inside Line 2 */}
-              <path d="M74 87 L138 87" stroke={CRAYON.red} strokeWidth="3.6" strokeLinecap="round" />
+            {/* Creak / lift wiggle marks */}
+            <path d="M40 6 Q58 -4 78 6" fill="none" stroke={CRAYON.red} strokeWidth="2.4" strokeDasharray="4 3" strokeLinecap="round" />
+          </g>
 
-              {/* Crossed-out "two suns" and "two blades" */}
-              <text x="122" y="144" textAnchor="middle" fontSize="19" fontWeight="700" fill={CRAYON.charcoal}>
-                two suns
-              </text>
-              <path d="M76 138 L168 137" stroke={CRAYON.red} strokeWidth="4" strokeLinecap="round" />
-              <path d="M80 132 L164 144" stroke={CRAYON.red} strokeWidth="2.6" strokeLinecap="round" />
-
-              <text x="256" y="144" textAnchor="middle" fontSize="19" fontWeight="700" fill={CRAYON.charcoal}>
-                two blades
-              </text>
-              <path d="M204 138 L308 137" stroke={CRAYON.red} strokeWidth="4" strokeLinecap="round" />
-              <path d="M208 132 L304 144" stroke={CRAYON.red} strokeWidth="2.6" strokeLinecap="round" />
-            </g>
-          )}
+          {/* Bottom-right label box for "تخته لق کف اتاق" / "Loose Floorboard" */}
+          <rect x="248" y="144" width="118" height="42" rx="5" fill={CRAYON.softRed} stroke={CRAYON.red} strokeWidth="2.2" />
         </g>
       );
     }
@@ -1133,6 +1465,7 @@ export const ChildDrawingThumbnail: React.FC<ChildDrawingThumbnailProps> = ({
   puzzleId,
   level,
 }) => {
+  const displayLevel = Math.max(1, Math.min(HINT_PUZZLE_MAX_LEVELS[puzzleId], level));
   return (
     <svg viewBox="0 0 96 96" className="h-full w-full" aria-hidden="true">
       {/* Lined school-paper hint backdrop */}
@@ -1148,16 +1481,16 @@ export const ChildDrawingThumbnail: React.FC<ChildDrawingThumbnailProps> = ({
             y="24"
             width="44"
             height="44"
-            fill={level === 1 ? '#FBF3E0' : CRAYON.softRed}
+            fill={displayLevel === 1 ? '#FBF3E0' : CRAYON.softRed}
             stroke={CRAYON.charcoal}
             strokeWidth="2.4"
           />
           <path
             d="M26 36 H70"
-            stroke={level === 1 ? CRAYON.brown : CRAYON.red}
+            stroke={displayLevel === 1 ? CRAYON.brown : CRAYON.red}
             strokeWidth="2.6"
           />
-          {level === 1 ? (
+          {displayLevel === 1 ? (
             <path
               d="M27 47 H69 M27 58 H69 M41 36 V68 M55 36 V68"
               stroke={CRAYON.blue}
@@ -1173,7 +1506,11 @@ export const ChildDrawingThumbnail: React.FC<ChildDrawingThumbnailProps> = ({
         <g>
           <rect x="24" y="20" width="48" height="52" fill={CRAYON.softBrown} stroke={CRAYON.brown} strokeWidth="2.6" />
           <circle cx="34" cy="62" r="6" fill={CRAYON.softRed} stroke={CRAYON.red} strokeWidth="2.4" />
-          <path d="M40 44 Q52 30 62 44" fill="none" stroke={CRAYON.blue} strokeWidth="2.4" strokeLinecap="round" />
+          {displayLevel >= 4 ? (
+            <path d="M14 62 H26 M18 58 L14 62 L18 66 M22 58 L26 62 L22 66" fill="none" stroke={CRAYON.red} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+          ) : (
+            <path d="M40 44 Q52 30 62 44" fill="none" stroke={CRAYON.blue} strokeWidth="2.4" strokeLinecap="round" />
+          )}
         </g>
       )}
       {puzzleId === 'study_library' && (
@@ -1208,7 +1545,7 @@ export const ChildDrawingThumbnail: React.FC<ChildDrawingThumbnailProps> = ({
       {/* Handwritten crayon level badge in bottom corner */}
       <circle cx="76" cy="76" r="10" fill={CRAYON.red} />
       <text x="76" y="80" textAnchor="middle" fontSize="11" fontWeight="bold" fill="#FFF8E8">
-        {level}
+        {displayLevel}
       </text>
     </svg>
   );
@@ -1227,7 +1564,7 @@ export const ChildDrawingHintPaper: React.FC<ChildDrawingHintPaperProps> = ({
   const isFa = language === 'fa';
   const hintsCopy = COPY[language].hints;
   const puzzleCopy = hintsCopy.puzzles[puzzleId];
-  const maxLevel = puzzleCopy.levelCount;
+  const maxLevel = Math.min(5, puzzleCopy.levelCount);
   const clampedLevel = Math.max(1, Math.min(maxLevel, level));
 
   return (
@@ -1306,6 +1643,252 @@ export const ChildDrawingHintPaper: React.FC<ChildDrawingHintPaperProps> = ({
           <g filter={`url(#crayon-${filterId})`}>
             {renderHintScene(puzzleId, clampedLevel, language)}
           </g>
+
+          {/* Crisp unfiltered Persian RTL text overlay for final paintings hint (Level 4 preserved untouched) */}
+          {puzzleId === 'living_room_paintings' && clampedLevel === 4 && (
+            <g
+              lang="fa"
+              style={{
+                fontFamily: "'Vazirmatn', 'IRANSans', 'Segoe UI', Tahoma, sans-serif",
+              }}
+            >
+              <text
+                x="73"
+                y="99"
+                textAnchor="middle"
+                direction="rtl"
+                unicodeBidi="plaintext"
+                fontSize="15"
+                fontWeight="700"
+                fill={CRAYON.charcoal}
+              >
+                چرخه طبیعت
+              </text>
+              <text
+                x="190"
+                y="157"
+                textAnchor="middle"
+                direction="rtl"
+                unicodeBidi="plaintext"
+                fontSize="14"
+                fontWeight="600"
+                fill={CRAYON.charcoal}
+              >
+                از منطق جهان استفاده کنید.
+              </text>
+              <text
+                x="190"
+                y="179"
+                textAnchor="middle"
+                direction="rtl"
+                unicodeBidi="plaintext"
+                fontSize="14"
+                fontWeight="600"
+                fill={CRAYON.charcoal}
+              >
+                برای مثال کرم در طبیعت افقی می‌خزد.
+              </text>
+            </g>
+          )}
+
+          {/* Crisp unfiltered bilingual text overlays for Level 5 hints */}
+          {clampedLevel === 5 && puzzleId === 'living_room_paintings' && (
+            <g
+              lang={isFa ? 'fa' : 'en'}
+              style={{
+                fontFamily: isFa
+                  ? "'Vazirmatn', 'IRANSans', 'Segoe UI', Tahoma, sans-serif"
+                  : "'Segoe UI', Tahoma, sans-serif",
+              }}
+            >
+              <text
+                x="73"
+                y="99"
+                textAnchor="middle"
+                direction={isFa ? 'rtl' : 'ltr'}
+                unicodeBidi="plaintext"
+                fontSize={isFa ? '14.5' : '12.5'}
+                fontWeight="700"
+                fill={CRAYON.charcoal}
+              >
+                {isFa ? 'چرخه طبیعت' : 'Cycle of Nature'}
+              </text>
+              <text
+                x="190"
+                y="157"
+                textAnchor="middle"
+                direction={isFa ? 'rtl' : 'ltr'}
+                unicodeBidi="plaintext"
+                fontSize={isFa ? '12.5' : '11.5'}
+                fontWeight="600"
+                fill={CRAYON.charcoal}
+              >
+                {isFa
+                  ? 'برای جهت تابلوها از منطق جهان استفاده کنید؛'
+                  : 'Use real-world logic for painting orientation;'}
+              </text>
+              <text
+                x="190"
+                y="179"
+                textAnchor="middle"
+                direction={isFa ? 'rtl' : 'ltr'}
+                unicodeBidi="plaintext"
+                fontSize={isFa ? '12.5' : '11.5'}
+                fontWeight="600"
+                fill={CRAYON.charcoal}
+              >
+                {isFa
+                  ? 'برای مثال کرم در طبیعت افقی می‌خزد.'
+                  : 'for example, a worm crawls horizontally in nature.'}
+              </text>
+            </g>
+          )}
+
+          {clampedLevel === 5 && puzzleId === 'study_library' && (
+            <g
+              lang={isFa ? 'fa' : 'en'}
+              style={{
+                fontFamily: isFa
+                  ? "'Vazirmatn', 'IRANSans', 'Segoe UI', Tahoma, sans-serif"
+                  : "'Segoe UI', Tahoma, sans-serif",
+              }}
+            >
+              <text
+                x="190"
+                y="161"
+                textAnchor="middle"
+                direction={isFa ? 'rtl' : 'ltr'}
+                unicodeBidi="plaintext"
+                fontSize={isFa ? '12.5' : '11.5'}
+                fontWeight="700"
+                fill={CRAYON.charcoal}
+              >
+                {isFa
+                  ? 'کتاب توخالی با نشان کرکس در قفسه —'
+                  : 'Hollow book with vulture crest on the shelf —'}
+              </text>
+              <text
+                x="190"
+                y="180"
+                textAnchor="middle"
+                direction={isFa ? 'rtl' : 'ltr'}
+                unicodeBidi="plaintext"
+                fontSize={isFa ? '12.5' : '11.5'}
+                fontWeight="700"
+                fill={CRAYON.red}
+              >
+                {isFa ? 'کلید آشپزخانه داخل آن است' : 'the Kitchen Key is inside'}
+              </text>
+            </g>
+          )}
+
+          {clampedLevel === 5 && puzzleId === 'oldman_chess' && (
+            <g
+              lang={isFa ? 'fa' : 'en'}
+              style={{
+                fontFamily: isFa
+                  ? "'Vazirmatn', 'IRANSans', 'Segoe UI', Tahoma, sans-serif"
+                  : "'Segoe UI', Tahoma, sans-serif",
+              }}
+            >
+              {/* Step badge numbers */}
+              <text x="34" y="33.5" textAnchor="middle" fontSize="12.5" fontWeight="800" fill="#FFF8E8">
+                {toLocalDigits('1', language)}
+              </text>
+              <text x="218" y="33.5" textAnchor="middle" fontSize="12.5" fontWeight="800" fill="#FFF8E8">
+                {toLocalDigits('2', language)}
+              </text>
+              {/* Step 1 caption */}
+              <text
+                x="98"
+                y="170"
+                textAnchor="middle"
+                direction={isFa ? 'rtl' : 'ltr'}
+                unicodeBidi="plaintext"
+                fontSize={isFa ? '12.5' : '11'}
+                fontWeight="700"
+                fill={CRAYON.blue}
+              >
+                {isFa ? '۱. پیاده را وزیر کن' : '1. Promote Pawn to Queen'}
+              </text>
+              {/* Step 2 caption */}
+              <text
+                x="282"
+                y="162"
+                textAnchor="middle"
+                direction={isFa ? 'rtl' : 'ltr'}
+                unicodeBidi="plaintext"
+                fontSize={isFa ? '11.5' : '10.5'}
+                fontWeight="700"
+                fill={CRAYON.red}
+              >
+                {isFa ? '۲. رخ به ردیف بالا' : '2. Slide Rook to top rank'}
+              </text>
+              <text
+                x="282"
+                y="179"
+                textAnchor="middle"
+                direction={isFa ? 'rtl' : 'ltr'}
+                unicodeBidi="plaintext"
+                fontSize={isFa ? '11.5' : '10.5'}
+                fontWeight="700"
+                fill={CRAYON.red}
+              >
+                {isFa ? 'کیش و مات!' : 'Checkmate!'}
+              </text>
+            </g>
+          )}
+
+          {clampedLevel === 5 && puzzleId === 'oldman_floorboard' && (
+            <g
+              lang={isFa ? 'fa' : 'en'}
+              style={{
+                fontFamily: isFa
+                  ? "'Vazirmatn', 'IRANSans', 'Segoe UI', Tahoma, sans-serif"
+                  : "'Segoe UI', Tahoma, sans-serif",
+              }}
+            >
+              {/* Moon clue label */}
+              <text
+                x="114"
+                y="46"
+                textAnchor="middle"
+                direction={isFa ? 'rtl' : 'ltr'}
+                unicodeBidi="plaintext"
+                fontSize={isFa ? '16' : '14.5'}
+                fontWeight="700"
+                fill={CRAYON.charcoal}
+              >
+                {isFa ? 'شب' : 'Night'}
+              </text>
+              {/* Clock clue label */}
+              <text
+                x="264"
+                y="46"
+                textAnchor="middle"
+                direction={isFa ? 'rtl' : 'ltr'}
+                unicodeBidi="plaintext"
+                fontSize={isFa ? '16' : '14.5'}
+                fontWeight="700"
+                fill={CRAYON.charcoal}
+              >
+                {isFa ? 'زمان' : 'Time'}
+              </text>
+              {/* Loose floorboard target label */}
+              <text
+                x="307"
+                y="169"
+                textAnchor="middle"
+                direction={isFa ? 'rtl' : 'ltr'}
+                unicodeBidi="plaintext"
+                fontSize={isFa ? '12' : '11.5'}
+                fontWeight="700"
+                fill={CRAYON.red}
+              >
+                {isFa ? 'تخته لق کف اتاق' : 'Loose Floorboard'}
+              </text>
+            </g>
+          )}
         </svg>
       </div>
     </div>

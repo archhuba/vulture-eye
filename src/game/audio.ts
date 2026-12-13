@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { getCachedAssetBytes } from './core/assetPreloader';
+import { getCachedAssetBlobUrl, getCachedAssetBytes } from './core/assetPreloader';
 import type { SubtitlePayload, VoiceSpeaker } from './core/voiceDialogueManager';
 import { COPY, translateSubtitleToEnglish } from './localization';
 import type { GameSettings, Language, LanternMode, SubtitleState } from './types';
@@ -126,9 +126,15 @@ export class AudioManager {
 
   private livingIllusionGain: GainNode | null = null;
   private livingIllusionSource: AudioBufferSourceNode | null = null;
+  private livingIllusionEl: HTMLAudioElement | null = null;
+  private livingIllusionMediaNode: MediaElementAudioSourceNode | null = null;
   private livingIllusionFadeTimer: number | null = null;
   private livingIllusionActive = false;
+  private livingIllusionDucked = false;
+  private livingIllusionUnlockedByEntry = false;
   private nonEuclideanLivingRoomActive = false;
+  private prewarmedUrls = new Set<string>();
+  private prewarmPromise: Promise<void> = Promise.resolve();
 
   private crtCctvGain: GainNode | null = null;
   private crtCctvPanner: PannerNode | null = null;
@@ -373,29 +379,6 @@ export class AudioManager {
       this.initThreePositionalAudio();
       this.applyVolumes();
       this.initialized = true;
-
-      // Preload custom audio buffers quietly in the background
-      void this.loadAudioBuffer('/audio/lobby_theme.mp3');
-      void this.loadAudioBuffer('/audio/act1_ambient.mp3');
-      void this.loadAudioBuffer('/audio/hallway_ambient.mp3');
-      void this.loadAudioBuffer('/audio/study_ambient.mp3');
-      void this.loadAudioBuffer('/audio/living_illusion_theme.mp3');
-      void this.loadAudioBuffer('/audio/tv_static.mp3');
-      void this.loadAudioBuffer('/audio/tv_jumpscare.mp3');
-      void this.loadAudioBuffer('/audio/mirror_jumpscare.mp3');
-      void this.loadAudioBuffer('/audio/door_slam_lock.mp3');
-      void this.loadAudioBuffer('/audio/bulb_shatter.mp3');
-      void this.loadAudioBuffer('/audio/key_pry_pipe.mp3');
-      void this.loadAudioBuffer('/audio/cabinet_slam.mp3');
-      void this.loadAudioBuffer('/audio/floorboard_open.mp3');
-      void this.loadAudioBuffer('/audio/floorboard_break.mp3');
-      void this.loadAudioBuffer('/audio/stone_dial_grind.mp3');
-      void this.loadAudioBuffer('/audio/puzzle_solved.mp3');
-      void this.loadAudioBuffer('/audio/door_open_1.mp3');
-      for (let i = 1; i <= 4; i++) {
-        void this.loadAudioBuffer(`/audio/step_wood_${i}.mp3`);
-        void this.loadAudioBuffer(`/audio/step_rug_${i}.mp3`);
-      }
     }
     return true;
   }
@@ -737,11 +720,30 @@ export class AudioManager {
     if (zone === 'living_room') {
       if (this.nonEuclideanLivingRoomActive) {
         this.rampGainSmooth(this.act1Gain, 0, fadeDurationSec);
+        if (this.livingIllusionUnlockedByEntry) {
+          void this.startLivingIllusionTheme(fadeDurationSec);
+        }
       } else {
         this.rampGainSmooth(this.act1Gain, 0.88, fadeDurationSec);
+        if (
+          this.livingIllusionActive ||
+          this.livingIllusionSource ||
+          (this.livingIllusionEl && !this.livingIllusionEl.paused)
+        ) {
+          void this.fadeOutLivingIllusionTheme(fadeDurationSec);
+        }
       }
-    } else if (zone === 'kitchen' || zone === 'bedroom') {
-      this.rampGainSmooth(this.act1Gain, 0, fadeDurationSec);
+    } else {
+      if (
+        this.livingIllusionActive ||
+        this.livingIllusionSource ||
+        (this.livingIllusionEl && !this.livingIllusionEl.paused)
+      ) {
+        void this.fadeOutLivingIllusionTheme(fadeDurationSec);
+      }
+      if (zone === 'kitchen' || zone === 'bedroom') {
+        this.rampGainSmooth(this.act1Gain, 0, fadeDurationSec);
+      }
     }
   }
 
@@ -751,16 +753,32 @@ export class AudioManager {
    */
   public setNonEuclideanLivingRoomActive(active: boolean) {
     this.nonEuclideanLivingRoomActive = active;
+    if (!active) {
+      this.livingIllusionUnlockedByEntry = false;
+    }
     if (!this.ctx || !this.initialized || this.disposed) return;
     if (active) {
       this.rampGainSmooth(this.act1Gain, 0, 0.45);
       this.fadeOutZoneLoop('hallway', 0.45);
       this.fadeOutZoneLoop('study', 0.45);
+    } else if (
+      this.livingIllusionActive ||
+      this.livingIllusionSource ||
+      (this.livingIllusionEl && !this.livingIllusionEl.paused)
+    ) {
+      void this.fadeOutLivingIllusionTheme(0.45);
     }
   }
 
   public async startLivingIllusionTheme(fadeInSec = 1.0): Promise<void> {
-    if (this.disposed) return;
+    if (
+      this.disposed ||
+      !this.nonEuclideanLivingRoomActive ||
+      this.currentAmbientZone !== 'living_room'
+    ) {
+      return;
+    }
+    this.livingIllusionUnlockedByEntry = true;
     this.livingIllusionActive = true;
     if (this.livingIllusionFadeTimer !== null) {
       window.clearTimeout(this.livingIllusionFadeTimer);
@@ -768,16 +786,61 @@ export class AudioManager {
     }
 
     const ready = await this.ensureContext(true);
-    if (!ready || this.disposed || !this.livingIllusionActive || !this.ctx || !this.livingIllusionGain) {
+    if (
+      !ready ||
+      this.disposed ||
+      !this.livingIllusionActive ||
+      !this.nonEuclideanLivingRoomActive ||
+      this.currentAmbientZone !== 'living_room' ||
+      !this.ctx ||
+      !this.livingIllusionGain
+    ) {
       return;
     }
 
-    if (!this.livingIllusionSource) {
+    let streamingStarted = false;
+    if (typeof Audio !== 'undefined' && !this.livingIllusionSource) {
+      try {
+        if (!this.livingIllusionEl) {
+          const url =
+            getCachedAssetBlobUrl('/audio/living_illusion_theme.mp3') ??
+            '/audio/living_illusion_theme.mp3';
+          const el = new Audio(url);
+          el.crossOrigin = 'anonymous';
+          el.loop = true;
+          el.preload = 'auto';
+          const mediaNode = this.ctx.createMediaElementSource(el);
+          mediaNode.connect(this.livingIllusionGain);
+          this.livingIllusionEl = el;
+          this.livingIllusionMediaNode = mediaNode;
+        }
+        if (this.livingIllusionEl.paused) {
+          try {
+            if (this.livingIllusionEl.currentTime > 0 && this.livingIllusionGain.gain.value <= 0.01) {
+              this.livingIllusionEl.currentTime = 0;
+            }
+          } catch {
+            // Ignore seek before metadata loaded
+          }
+          if (!this.isPaused) {
+            void this.livingIllusionEl.play().catch(() => {});
+          }
+        }
+        streamingStarted = true;
+      } catch {
+        // Fallback to WebAudio decoded buffer below
+        streamingStarted = false;
+      }
+    }
+
+    if (!streamingStarted && !this.livingIllusionSource) {
       const buffer = await this.loadAudioBuffer('/audio/living_illusion_theme.mp3');
       if (
         !buffer ||
         this.disposed ||
         !this.livingIllusionActive ||
+        !this.nonEuclideanLivingRoomActive ||
+        this.currentAmbientZone !== 'living_room' ||
         !this.ctx ||
         !this.livingIllusionGain
       ) {
@@ -792,16 +855,33 @@ export class AudioManager {
     }
 
     const now = this.ctx.currentTime;
+    const targetGain = this.livingIllusionDucked ? 0.54 : 0.86;
     this.livingIllusionGain.gain.cancelScheduledValues(now);
     this.livingIllusionGain.gain.setValueAtTime(this.livingIllusionGain.gain.value, now);
     this.livingIllusionGain.gain.linearRampToValueAtTime(
-      0.86,
+      targetGain,
       now + Math.max(0.05, fadeInSec),
+    );
+  }
+
+  public setLivingIllusionThemeDucked(ducked: boolean, fadeDurationSec = 0.55): void {
+    this.livingIllusionDucked = ducked;
+    if (!this.ctx || this.disposed || !this.livingIllusionGain || !this.livingIllusionActive) {
+      return;
+    }
+    const now = this.ctx.currentTime;
+    const targetGain = ducked ? 0.54 : 0.86;
+    this.livingIllusionGain.gain.cancelScheduledValues(now);
+    this.livingIllusionGain.gain.setValueAtTime(this.livingIllusionGain.gain.value, now);
+    this.livingIllusionGain.gain.linearRampToValueAtTime(
+      targetGain,
+      now + Math.max(0.05, fadeDurationSec),
     );
   }
 
   public fadeOutLivingIllusionTheme(fadeDurationSec = 1.0): Promise<void> {
     this.livingIllusionActive = false;
+    this.livingIllusionDucked = false;
     if (this.livingIllusionFadeTimer !== null) {
       window.clearTimeout(this.livingIllusionFadeTimer);
       this.livingIllusionFadeTimer = null;
@@ -825,14 +905,24 @@ export class AudioManager {
       const waitMs = Math.max(60, Math.round(fadeDurationSec * 1000));
       this.livingIllusionFadeTimer = window.setTimeout(() => {
         this.livingIllusionFadeTimer = null;
-        if (!this.livingIllusionActive && this.livingIllusionSource) {
-          try {
-            this.livingIllusionSource.stop();
-            this.livingIllusionSource.disconnect();
-          } catch {
-            // Ignore already stopped
+        if (!this.livingIllusionActive) {
+          if (this.livingIllusionEl) {
+            try {
+              this.livingIllusionEl.pause();
+              this.livingIllusionEl.currentTime = 0;
+            } catch {
+              // Ignore pause/seek errors
+            }
           }
-          this.livingIllusionSource = null;
+          if (this.livingIllusionSource) {
+            try {
+              this.livingIllusionSource.stop();
+              this.livingIllusionSource.disconnect();
+            } catch {
+              // Ignore already stopped
+            }
+            this.livingIllusionSource = null;
+          }
         }
         resolve();
       }, waitMs);
@@ -1121,6 +1211,20 @@ export class AudioManager {
     this.isPaused = paused;
     if (paused) {
       this.stopAllStoneDialGrinds(false);
+      if (this.livingIllusionEl && !this.livingIllusionEl.paused) {
+        try {
+          this.livingIllusionEl.pause();
+        } catch {
+          // Ignore pause error
+        }
+      }
+    } else if (
+      this.livingIllusionActive &&
+      this.livingIllusionEl &&
+      this.livingIllusionEl.paused &&
+      !this.disposed
+    ) {
+      void this.livingIllusionEl.play().catch(() => {});
     }
     this.updateDuckGain();
   }
@@ -1130,6 +1234,25 @@ export class AudioManager {
     const t = this.ctx.currentTime;
     const target = this.voDuckingActive ? 0.42 : this.isPaused ? 0.55 : 1.0;
     this.musicDuckGain.gain.setTargetAtTime(target, t, this.voDuckingActive ? 0.18 : 0.45);
+  }
+
+  public prewarmAudioBuffers(urls: readonly string[]): void {
+    if (this.disposed || urls.length === 0) return;
+    const pendingList = urls.filter(
+      (u) => !this.prewarmedUrls.has(u) && !this.decodedBuffers.has(u),
+    );
+    if (pendingList.length === 0) return;
+    for (const u of pendingList) {
+      this.prewarmedUrls.add(u);
+    }
+    this.prewarmPromise = this.prewarmPromise.then(async () => {
+      for (const url of pendingList) {
+        if (this.disposed) return;
+        await this.loadAudioBuffer(url);
+        if (this.disposed) return;
+        await new Promise<void>((r) => window.setTimeout(r, 40));
+      }
+    });
   }
 
   private async loadAudioBuffer(url: string): Promise<AudioBuffer | null> {
@@ -1269,6 +1392,9 @@ export class AudioManager {
     this.livingRoomAudioStopped = true;
     this.stopTvStaticLoop();
     this.stopAllStoneDialGrinds(true);
+    if (this.livingIllusionActive || this.livingIllusionSource) {
+      void this.fadeOutLivingIllusionTheme(0.4);
+    }
     if (this.samovarSrc) {
       try {
         this.samovarSrc.stop();
@@ -3478,6 +3604,24 @@ export class AudioManager {
       this.threeListener = null;
     }
     this.listenerCamera = null;
+    if (this.livingIllusionMediaNode) {
+      try {
+        this.livingIllusionMediaNode.disconnect();
+      } catch {
+        // Ignore disconnect error
+      }
+      this.livingIllusionMediaNode = null;
+    }
+    if (this.livingIllusionEl) {
+      try {
+        this.livingIllusionEl.pause();
+        this.livingIllusionEl.removeAttribute('src');
+        this.livingIllusionEl.load();
+      } catch {
+        // Ignore media element cleanup error
+      }
+      this.livingIllusionEl = null;
+    }
     [
       this.lobbySource,
       this.act1Source,

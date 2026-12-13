@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   getAssetPreloadSnapshot,
+  retryFailedAssetPreload,
   startFullAssetPreload,
   subscribeAssetPreload,
   type AssetPreloadSnapshot,
@@ -18,6 +19,8 @@ export interface LoadingScreenProps {
   language?: Language;
   /** True when progress >= 100 and WebGL shaders/assets are ready */
   isReady: boolean;
+  /** Gates asset download start until portrait orientation lock clears on mobile */
+  canStartPreload?: boolean;
   /** Fired synchronously on click to unlock AudioContext inside user gesture before fade-out completes */
   onEnterStart?: () => void;
   /** Triggered when user clicks Enter House after fade-out completes */
@@ -39,6 +42,7 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
   statusText,
   language = 'fa',
   isReady,
+  canStartPreload = true,
   onEnterStart,
   onEnter,
 }) => {
@@ -52,35 +56,67 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
   const enteredRef = useRef<boolean>(false);
 
   useEffect(() => {
-    void startFullAssetPreload();
     const unsubscribe = subscribeAssetPreload((snapshot) => {
       setPreloadSnap(snapshot);
     });
+    if (canStartPreload) {
+      void startFullAssetPreload();
+    }
     return () => {
       unsubscribe();
+    };
+  }, [canStartPreload]);
+
+  useEffect(() => {
+    return () => {
       if (fadeTimerRef.current !== null) {
         window.clearTimeout(fadeTimerRef.current);
       }
     };
   }, []);
 
-  // Gate lobby entry until both engine readiness AND 100% full-asset byte download complete
+  // Gate lobby entry until both engine readiness AND verified full-asset preload complete.
+  // Phase 1 (0%..89%): asset manifest download.
+  // Phase 2 (90%..94%): integrity verification & targeted retries.
+  // Phase 3 (95%..99% -> 100%): frame-sliced 3D scene & shader init.
   const effectiveReady = Boolean(isReady && preloadSnap.done);
+  const isVerificationOrRetry =
+    !preloadSnap.done &&
+    (preloadSnap.stage === 'verifying' ||
+      preloadSnap.stage === 'retrying' ||
+      preloadSnap.stage === 'failed');
+  const isPreloadFailed = !preloadSnap.done && preloadSnap.stage === 'failed';
+
   const effectiveProgress = effectiveReady
     ? 100
-    : Math.max(0, Math.min(99, preloadSnap.percent || Math.min(progress, preloadSnap.percent)));
+    : !preloadSnap.done
+      ? isVerificationOrRetry
+        ? Math.min(94, 90 + preloadSnap.retryAttempt)
+        : Math.max(0, Math.min(89, Math.floor(preloadSnap.percent * 0.89)))
+      : Math.max(
+          95,
+          Math.min(
+            99,
+            95 + Math.round(((Math.max(85, Math.min(99, progress)) - 85) / 14) * 4),
+          ),
+        );
   const clampedProgress = Math.max(0, Math.min(100, effectiveProgress));
   const openFactor = clampedProgress / 100;
 
   const clampedDownloadedBytes = Math.min(preloadSnap.downloadedBytes, preloadSnap.totalBytes);
   const downloadedMB = formatMegabytes(clampedDownloadedBytes);
   const totalMB = formatMegabytes(preloadSnap.totalBytes);
-  const resolvedStatus =
-    statusText && !preloadSnap.done
-      ? statusText
-      : preloadSnap.done
-        ? loadingCopy.ready
-        : loadingCopy.audio;
+  const resolvedStatus = effectiveReady
+    ? loadingCopy.ready
+    : !preloadSnap.done
+      ? preloadSnap.stage === 'verifying'
+        ? loadingCopy.verifying
+        : preloadSnap.stage === 'retrying'
+          ? `${loadingCopy.retrying} (${preloadSnap.retryAttempt}/${preloadSnap.maxRetries})`
+          : preloadSnap.stage === 'failed'
+            ? loadingCopy.failedTitle
+            : loadingCopy.audio
+      : statusText || loadingCopy.building;
 
   // Interpolate eyelid curve from a narrow slit to a wide, piercing eye
   const upperCtrlY = 60 - (3 + openFactor * 48);
@@ -106,6 +142,11 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
     fadeTimerRef.current = window.setTimeout(() => {
       onEnter();
     }, 600);
+  };
+
+  const handleRetryFailedClick = () => {
+    if (!isPreloadFailed) return;
+    void retryFailedAssetPreload();
   };
 
   return (
@@ -268,7 +309,9 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
                 className="flex shrink-0 items-center gap-2.5 font-mono tabular-nums"
               >
                 <span className="text-[11px] text-[#a7b6c4]">
-                  {downloadedMB} MB / {totalMB} MB
+                  {preloadSnap.totalBytes > 0
+                    ? `${downloadedMB} MB / ${totalMB} MB`
+                    : `${downloadedMB} MB`}
                 </span>
                 <span className="font-semibold text-[#9ec0df]">
                   {Math.round(clampedProgress)}%
@@ -277,7 +320,7 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
             </div>
 
             {/* Calm, Atmospheric Bilingual Slow-Connection Warning (< 500 KB/s) */}
-            {preloadSnap.isSlowConnection && !effectiveReady && (
+            {preloadSnap.isSlowConnection && !effectiveReady && !isPreloadFailed && (
               <div
                 role="status"
                 aria-live="polite"
@@ -295,6 +338,37 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
                 >
                   {ENGLISH_SLOW_CONNECTION_WARNING}
                 </p>
+              </div>
+            )}
+
+            {/* Failure & Targeted Retry UI when required files fail after automatic retries */}
+            {isPreloadFailed && (
+              <div
+                role="alert"
+                className="mt-4 flex w-full flex-col items-center gap-2.5 rounded border border-[#d47b6a]/40 bg-[#140d0c]/90 px-4 py-3 text-center shadow-[0_0_24px_rgba(0,0,0,0.75)] [@media(max-height:500px)]:mt-2 [@media(max-height:500px)]:gap-1.5 [@media(max-height:500px)]:px-3 [@media(max-height:500px)]:py-2"
+              >
+                <p className="text-xs leading-relaxed text-[#ebd7d1] [@media(max-height:500px)]:text-[11px]">
+                  {loadingCopy.failedDesc}
+                </p>
+                <p className="text-[11px] text-[#d49689] [@media(max-height:500px)]:text-[10px]">
+                  {loadingCopy.failedCountLabel}{' '}
+                  <span className="font-mono font-semibold text-[#f3b6aa]">
+                    {preloadSnap.failedCount}
+                  </span>
+                </p>
+                <button
+                  type="button"
+                  onPointerUp={(e) => {
+                    if (e.pointerType !== 'mouse') {
+                      handleRetryFailedClick();
+                    }
+                  }}
+                  onClick={handleRetryFailedClick}
+                  style={{ touchAction: 'manipulation', WebkitTapHighlightColor: 'transparent' }}
+                  className="mt-0.5 cursor-pointer touch-manipulation border border-[#9ec0df]/45 bg-[#9ec0df]/12 px-5 py-2 text-xs font-medium text-[#f2ede4] transition-colors hover:border-[#9ec0df]/85 hover:bg-[#9ec0df]/22 [@media(max-height:500px)]:px-4 [@media(max-height:500px)]:py-1.5 [@media(max-height:500px)]:text-[11px]"
+                >
+                  {loadingCopy.retryButton}
+                </button>
               </div>
             )}
           </div>

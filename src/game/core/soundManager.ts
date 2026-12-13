@@ -733,6 +733,13 @@ export class SpatialSoundManager {
   private htmlAudioUnlockAttempted = false;
   private gestureListenersInstalled = false;
   private gestureUnlockHandler: (() => void) | null = null;
+  private readonly deferredPreloadKeys = new Set<string>();
+  private preloadDeferredAll = false;
+  private readonly preloadUrlQueue: Array<{ url: string; sliceTransients: boolean }> = [];
+  private readonly preloadQueuedUrls = new Set<string>();
+  private activePreloadWorkers = 0;
+  private readonly audioRunningListeners = new Set<() => void>();
+  private audioRunningNotified = false;
 
   public setSdhCueCallback(
     cb: ((faCue: string, enCue: string, durationMs?: number) => void) | null,
@@ -872,6 +879,60 @@ export class SpatialSoundManager {
     }
   }
 
+  public onAudioRunning(listener: () => void): () => void {
+    this.audioRunningListeners.add(listener);
+    if (this.audioRunningNotified && this.getExistingRunningContext()) {
+      try {
+        listener();
+      } catch {
+        // Ignore callback errors
+      }
+    }
+    return () => {
+      this.audioRunningListeners.delete(listener);
+    };
+  }
+
+  private getExistingRunningContext(): AudioContext | null {
+    if (this.listener && this.listener.context.state === 'running') {
+      return this.listener.context;
+    }
+    try {
+      const existing = THREE.AudioContext.getContext() as unknown as AudioContext;
+      if (existing && existing.state === 'running') {
+        return existing;
+      }
+    } catch {
+      // Ignore if AudioContext not yet created
+    }
+    return null;
+  }
+
+  private notifyAudioRunningIfReady(ctx: AudioContext | null): void {
+    if (!ctx || ctx.state !== 'running') return;
+    if (!this.audioRunningNotified) {
+      this.audioRunningNotified = true;
+      for (const listener of Array.from(this.audioRunningListeners)) {
+        try {
+          listener();
+        } catch {
+          // Ignore callback errors
+        }
+      }
+    }
+    this.flushDeferredPreloads();
+  }
+
+  private flushDeferredPreloads(): void {
+    if (!this.preloadDeferredAll && this.deferredPreloadKeys.size === 0) return;
+    const keys = this.preloadDeferredAll
+      ? undefined
+      : Array.from(this.deferredPreloadKeys);
+    this.preloadDeferredAll = false;
+    this.deferredPreloadKeys.clear();
+    this.preload(keys);
+  }
+
   /**
    * Resumes the Web Audio context and plays a 1-sample silent PCM buffer inside
    * a user gesture so iOS Safari unlocks hardware audio playback (even with Silent switch).
@@ -885,8 +946,11 @@ export class SpatialSoundManager {
         .resume()
         .then(() => {
           this.applyMasterGain();
-          if (ctx.state === 'running' && this.iosUnlockDone) {
-            this.removeGestureUnlockListeners();
+          if (ctx.state === 'running') {
+            this.notifyAudioRunningIfReady(ctx);
+            if (this.iosUnlockDone) {
+              this.removeGestureUnlockListeners();
+            }
           }
         })
         .catch(() => {});
@@ -908,18 +972,23 @@ export class SpatialSoundManager {
           if (ctx.state === 'running') {
             this.iosUnlockDone = true;
             this.removeGestureUnlockListeners();
+            this.notifyAudioRunningIfReady(ctx);
           }
         };
         source.start(0);
         if (ctx.state === 'running') {
           this.iosUnlockDone = true;
           this.removeGestureUnlockListeners();
+          this.notifyAudioRunningIfReady(ctx);
         }
       } catch {
         // Will retry on next user gesture
       }
-    } else if (ctx && ctx.state === 'running' && this.iosUnlockDone) {
-      this.removeGestureUnlockListeners();
+    } else if (ctx && ctx.state === 'running') {
+      if (this.iosUnlockDone) {
+        this.removeGestureUnlockListeners();
+      }
+      this.notifyAudioRunningIfReady(ctx);
     }
 
     this.primeHtmlAudioElement();
@@ -1003,27 +1072,67 @@ export class SpatialSoundManager {
   /**
    * Mobile-safe upfront SFX pre-decoder:
    * Decodes only short SFX (< 400KB, plus transient-sliced footstep clips) into `AudioBuffer` cache
-   * up front for zero-latency trigger. Long music tracks are played via cached Blob URLs and large
-   * spatial loops (>= 400KB) are decoded on-demand per Act from cached RAM bytes and released afterward.
+   * up front for zero-latency trigger, capped to 2 concurrent decode workers and deferred if
+   * AudioContext is still suspended pre-gesture.
    */
   public preload(keys?: string[]): void {
+    const runningCtx = this.getExistingRunningContext();
+    if (!runningCtx) {
+      if (!keys) {
+        this.preloadDeferredAll = true;
+      } else {
+        for (let i = 0; i < keys.length; i++) {
+          this.deferredPreloadKeys.add(keys[i]);
+        }
+      }
+      return;
+    }
+
     const targetKeys = keys ?? Array.from(this.registry.keys());
     for (const key of targetKeys) {
       const def = this.registry.get(key);
       const url = normalizeUrl(def?.url);
-      if (!url || isAssetKnownMissing(url)) continue;
+      if (!url || isAssetKnownMissing(url) || this.bufferCache.has(url)) continue;
 
       const byteSize = getCachedAssetSize(url);
+      const sliceTransients = Boolean(def?.sliceTransients);
       const isShortSfx =
         (byteSize > 0 && byteSize < SHORT_AUDIO_BYTE_LIMIT) ||
         TRANSIENT_SLICED_URLS.has(url) ||
-        Boolean(def?.sliceTransients);
+        sliceTransients;
 
       if (isShortSfx) {
-        void this.loadAudioBuffer(url, Boolean(def?.sliceTransients));
+        if (!this.preloadQueuedUrls.has(url)) {
+          this.preloadQueuedUrls.add(url);
+          this.preloadUrlQueue.push({ url, sliceTransients });
+        }
       } else if (byteSize >= SHORT_AUDIO_BYTE_LIMIT) {
         this.largeOnDemandUrls.add(url);
       }
+    }
+
+    this.pumpPreloadQueue();
+  }
+
+  private pumpPreloadQueue(): void {
+    const MAX_WORKERS = 2;
+    while (this.activePreloadWorkers < MAX_WORKERS && this.preloadUrlQueue.length > 0) {
+      this.activePreloadWorkers += 1;
+      void (async () => {
+        try {
+          while (this.preloadUrlQueue.length > 0) {
+            const next = this.preloadUrlQueue.shift();
+            if (!next) break;
+            this.preloadQueuedUrls.delete(next.url);
+            await this.loadAudioBuffer(next.url, next.sliceTransients);
+          }
+        } finally {
+          this.activePreloadWorkers = Math.max(0, this.activePreloadWorkers - 1);
+          if (this.preloadUrlQueue.length > 0 && this.activePreloadWorkers < MAX_WORKERS) {
+            this.pumpPreloadQueue();
+          }
+        }
+      })();
     }
   }
 

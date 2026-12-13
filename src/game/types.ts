@@ -113,7 +113,7 @@ export interface GameSettings {
   subtitlesEnabled: boolean;
   sdhSubtitles: boolean;
   englishSubtitles: boolean;
-  brightnessCalibration: number; // 0.6 .. 1.6 (default 1.0)
+  brightnessCalibration: number; // 0.5 .. 2.4 (default 1.0)
   mouseSensitivity: number;
   headBobEnabled: boolean;
   reduceShake: boolean;

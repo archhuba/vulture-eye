@@ -1,6 +1,11 @@
 import * as THREE from 'three';
-import { preloadMirrorEndingReflectionImage } from './assetPreloader';
-import { VOICE_MANIFEST } from './voiceDialogueManager';
+import {
+  ACTIVE_ASSET_MANIFEST,
+  getCachedAssetBlobUrl,
+  getCachedAssetBytes,
+  isAssetKnownMissing,
+  preloadMirrorEndingReflectionImage,
+} from './assetPreloader';
 
 export type StagingPriority = 'high' | 'normal' | 'low';
 
@@ -49,8 +54,10 @@ export interface HiddenCompileWarmupOptions {
   priority?: StagingPriority;
   /** Number of unique textures uploaded via `renderer.initTexture` per frame slice (default 2). */
   texturesPerFrame?: number;
-  /** Number of unique-material meshes compiled via `renderer.compile` per frame slice (default 1). */
+  /** Deprecated sync mesh compile cap (kept for backwards-compatible signatures; sync compiles are disabled). */
   meshesPerFrame?: number;
+  /** When true, schedules a single non-blocking `compileAsync` pass after texture uploads (default false). */
+  compileShadersAsync?: boolean;
   /** Whether to descend into currently hidden children (default true). */
   includeHidden?: boolean;
   /** Optional predicate restricting which objects in `root` are collected for warmup. */
@@ -78,47 +85,16 @@ export interface NetworkAssetCacheHandle {
 }
 
 /**
- * Complete manifest of external `.mp3` assets in `public/audio/` to pre-fetch into
- * memory/browser HTTP cache at startup (zero GPU VRAM texture uploads).
+ * Dynamic manifest of active external audio/voice files to pre-fetch or bind from cache
+ * at startup (zero hardcoded paths or deleted files).
  */
-export const STARTUP_AUDIO_MANIFEST: readonly string[] = [
-  '/audio/lobby_theme.mp3',
-  '/audio/act1_ambient.mp3',
-  '/audio/door_open_1.mp3',
-  '/audio/door_open_2.mp3',
-  '/audio/door_close.mp3',
-  '/audio/door_slam_lock.mp3',
-  '/audio/footstep_wood_normal.mp3',
-  '/audio/footstep_wood_heavy.mp3',
-  '/audio/fireplace_crackle.mp3',
-  '/audio/tv_static.mp3',
-  '/audio/tv_jumpscare.mp3',
-  '/audio/mirror_jumpscare.mp3',
-  '/audio/hallway_ambient.mp3',
-  '/audio/puzzle_solved.mp3',
-  '/audio/stone_dial_grind.mp3',
-  '/audio/study_ambient.mp3',
-  '/audio/bulb_shatter.mp3',
-  '/audio/water_drip.mp3',
-  '/audio/kitchen_clock.mp3',
-  '/audio/fridge_hum.mp3',
-  '/audio/oldman_window_rain.mp3',
-  '/audio/clock_bell.mp3',
-  '/audio/living_illusion_theme.mp3',
-  '/audio/jumpscare_impact.mp3',
-  '/audio/library_books_fall.mp3',
-  '/audio/floorboard_open.mp3',
-  '/audio/floorboard_break.mp3',
-  '/audio/floorboard_plank.mp3',
-  '/audio/after_old_man_death.mp3',
-  '/audio/mental_attack.mp3',
-  '/audio/ending_theme.mp3',
-  '/audio/credits_theme.mp3',
-  '/audio/ending2_theme.mp3',
-  ...Object.values(VOICE_MANIFEST).map((entry) => entry.src),
-] as const;
+export const STARTUP_AUDIO_MANIFEST: readonly string[] = ACTIVE_ASSET_MANIFEST.filter(
+  (entry) => entry.category === 'audio' || entry.category === 'voice',
+).map((entry) => entry.url);
 
-export const STARTUP_VIDEO_URL = '/video/old_man_cctv.mp4';
+export const STARTUP_VIDEO_URL =
+  ACTIVE_ASSET_MANIFEST.find((entry) => entry.category === 'video')?.url ??
+  '/video/old_man_cctv.mp4';
 
 const STARTUP_FONT_SPECS: ReadonlyArray<{ spec: string; sample: string }> = [
   { spec: '400 16px Vazirmatn', sample: 'چشمِ کرکس ۰۱۲۳۴۵۶۷۸۹' },
@@ -179,16 +155,16 @@ export function startUpfrontNetworkCache(): NetworkAssetCacheHandle {
     fontsLoaded = true;
   }
 
-  // 2. Bounded-concurrency upfront fetch for all standardized `.mp3` assets (RAM + HTTP cache)
+  // 2. Bounded-concurrency upfront check reusing assetPreloader's in-memory bytes first
   const audioQueue = [...STARTUP_AUDIO_MANIFEST];
-  const workerCount = 4;
+  const workerCount = 3;
 
   const runAudioWorker = async (): Promise<void> => {
     while (!disposed && !signal.aborted) {
       const url = audioQueue.shift();
       if (!url) return;
 
-      if (globalAudioBytesCache.has(url)) {
+      if (globalAudioBytesCache.has(url) || getCachedAssetBytes(url) !== null || isAssetKnownMissing(url)) {
         cachedAudioFiles += 1;
         continue;
       }
@@ -213,26 +189,18 @@ export function startUpfrontNetworkCache(): NetworkAssetCacheHandle {
     void runAudioWorker();
   }
 
-  // 3. Upfront CCTV video blob + off-DOM preload `<video>` element (zero GPU VideoTexture yet)
-  const mountPreloadVideo = (blob: Blob) => {
-    if (disposed || typeof document === 'undefined') return;
+  // 3. Reuse assetPreloader's cached CCTV video Blob URL without spawning a duplicate download or
+  // eager mobile H.264 decoder at boot (CCTV decode warmup runs cleanly on milestone transition).
+  const preloadedVideoUrl = getCachedAssetBlobUrl(STARTUP_VIDEO_URL);
+  if (preloadedVideoUrl) {
+    videoCached = true;
+  } else if (globalVideoBlob) {
     try {
-      videoBlobUrl = URL.createObjectURL(blob);
-      const vid = document.createElement('video');
-      vid.src = videoBlobUrl;
-      vid.muted = true;
-      vid.playsInline = true;
-      vid.preload = 'auto';
-      vid.load();
-      preloadVideoEl = vid;
-      videoCached = true;
+      videoBlobUrl = URL.createObjectURL(globalVideoBlob);
     } catch {
-      videoCached = true;
+      videoBlobUrl = null;
     }
-  };
-
-  if (globalVideoBlob) {
-    mountPreloadVideo(globalVideoBlob);
+    videoCached = true;
   } else {
     void (async () => {
       try {
@@ -243,7 +211,8 @@ export function startUpfrontNetworkCache(): NetworkAssetCacheHandle {
         const blob = await res.blob();
         if (!disposed && !signal.aborted && blob.size > 0) {
           globalVideoBlob = blob;
-          mountPreloadVideo(blob);
+          videoBlobUrl = URL.createObjectURL(blob);
+          videoCached = true;
         }
       } catch {
         // Ignore abort or network errors silently
@@ -265,8 +234,9 @@ export function startUpfrontNetworkCache(): NetworkAssetCacheHandle {
         mirrorImageCached,
     }),
     getCachedAudioBytes: (url: string): ArrayBuffer | null =>
-      globalAudioBytesCache.get(url) ?? null,
-    getCachedVideoBlobUrl: (): string | null => videoBlobUrl,
+      getCachedAssetBytes(url) ?? globalAudioBytesCache.get(url) ?? null,
+    getCachedVideoBlobUrl: (): string | null =>
+      getCachedAssetBlobUrl(STARTUP_VIDEO_URL) ?? videoBlobUrl,
     dispose: () => {
       if (disposed) return;
       disposed = true;
@@ -474,62 +444,206 @@ export class PredictiveStager {
    * bulk-upload distant disabled rooms' heavy textures upfront).
    */
   public enqueueLocalizedCompile(
-    _id: string,
-    _target: THREE.Object3D,
-    _renderer: THREE.WebGLRenderer,
-    _camera: THREE.Camera,
-    _scene: THREE.Scene,
+    id: string,
+    target: THREE.Object3D,
+    renderer: THREE.WebGLRenderer,
+    camera: THREE.Camera,
+    scene: THREE.Scene,
     _tag = 'global',
   ): boolean {
-    return false;
+    if (this.disposed || this.compileIds.has(id)) return false;
+    this.compileIds.add(id);
+    this.compileQueue.push({
+      id,
+      tag: _tag,
+      target,
+      renderer,
+      camera,
+      scene,
+      canceled: false,
+    });
+    return true;
   }
 
   public enqueueLocalizedSubtreeWarmup(
-    _id: string,
-    _root: THREE.Object3D,
-    _renderer: THREE.WebGLRenderer,
-    _camera: THREE.Camera,
-    _scene: THREE.Scene,
-    _options?: { tag?: string; priority?: StagingPriority; batchSize?: number },
+    id: string,
+    root: THREE.Object3D,
+    renderer: THREE.WebGLRenderer,
+    camera: THREE.Camera,
+    scene: THREE.Scene,
+    options?: { tag?: string; priority?: StagingPriority; batchSize?: number },
   ): boolean {
-    return false;
+    return this.enqueueHiddenCompileWarmup(id, root, renderer, camera, scene, {
+      tag: options?.tag,
+      priority: options?.priority,
+      texturesPerFrame: options?.batchSize ?? 2,
+      meshesPerFrame: 2,
+      includeHidden: false,
+    });
   }
 
   public warmCompileHiddenTarget(
-    _target: THREE.Object3D,
-    _renderer: THREE.WebGLRenderer,
-    _camera: THREE.Camera,
-    _scene: THREE.Scene,
+    target: THREE.Object3D,
+    renderer: THREE.WebGLRenderer,
+    camera: THREE.Camera,
+    scene: THREE.Scene,
   ): void {
-    // No-op: full scene GPU compilation is performed upfront at initialization.
+    if (this.disposed) return;
+    if (!this.isChainVisible(target, scene)) return;
+    this.enqueueLocalizedCompile(
+      `async_warm:${target.uuid}`,
+      target,
+      renderer,
+      camera,
+      scene,
+      'global',
+    );
   }
 
   public enqueueHiddenCompileWarmup(
-    _id: string,
-    _root: THREE.Object3D,
-    _renderer: THREE.WebGLRenderer,
-    _camera: THREE.Camera,
-    _scene: THREE.Scene,
+    id: string,
+    root: THREE.Object3D,
+    renderer: THREE.WebGLRenderer,
+    camera: THREE.Camera,
+    scene: THREE.Scene,
     options?: HiddenCompileWarmupOptions,
   ): boolean {
-    options?.onComplete?.();
-    return false;
+    if (this.disposed || this.enqueuedIds.has(id)) {
+      return false;
+    }
+
+    const includeHidden = options?.includeHidden ?? true;
+    const filter = options?.filter;
+    const texturesPerFrame = Math.max(1, Math.min(2, options?.texturesPerFrame ?? 2));
+    const compileShadersAsync = options?.compileShadersAsync ?? false;
+
+    const textures: THREE.Texture[] = [];
+    const seenTex = new Set<THREE.Texture>();
+
+    const collectTextures = (mat: THREE.Material | null | undefined) => {
+      if (!mat) return;
+      const rec = mat as unknown as Record<string, unknown>;
+      for (let k = 0; k < DISPOSAL_TEXTURE_KEYS.length; k++) {
+        const val = rec[DISPOSAL_TEXTURE_KEYS[k]];
+        if (
+          val instanceof THREE.Texture &&
+          !(val instanceof THREE.VideoTexture) &&
+          !this.initializedTextures.has(val) &&
+          !seenTex.has(val)
+        ) {
+          seenTex.add(val);
+          textures.push(val);
+        }
+      }
+    };
+
+    const visit = (node: THREE.Object3D) => {
+      if (!includeHidden && !node.visible && node !== root) return;
+      if (!filter || filter(node)) {
+        const renderable = node as THREE.Mesh & { material?: THREE.Material | THREE.Material[] };
+        if (renderable.material) {
+          if (Array.isArray(renderable.material)) {
+            for (let i = 0; i < renderable.material.length; i++) {
+              collectTextures(renderable.material[i]);
+            }
+          } else {
+            collectTextures(renderable.material);
+          }
+        }
+      }
+      for (let i = 0; i < node.children.length; i++) {
+        visit(node.children[i]);
+      }
+    };
+    visit(root);
+
+    if (textures.length === 0 && !compileShadersAsync) {
+      options?.onComplete?.();
+      return false;
+    }
+
+    let texIdx = 0;
+    let asyncQueued = false;
+
+    return this.enqueue({
+      id,
+      tag: options?.tag,
+      priority: options?.priority ?? 'normal',
+      run: (budgetRemainingMs) => {
+        const start = performance.now();
+        let texDone = 0;
+        while (texIdx < textures.length && texDone < texturesPerFrame) {
+          if (performance.now() - start >= Math.max(0.35, budgetRemainingMs)) {
+            return false;
+          }
+          const tex = textures[texIdx++];
+          if (!this.initializedTextures.has(tex)) {
+            this.initializedTextures.add(tex);
+            try {
+              renderer.initTexture(tex);
+            } catch {
+              // Ignore transient texture upload warnings
+            }
+          }
+          texDone += 1;
+        }
+
+        if (texIdx < textures.length) {
+          return false;
+        }
+
+        if (compileShadersAsync && !asyncQueued) {
+          asyncQueued = true;
+          this.enqueueLocalizedCompile(
+            `${id}:compile_async`,
+            root,
+            renderer,
+            camera,
+            scene,
+            options?.tag ?? 'global',
+          );
+        }
+
+        options?.onComplete?.();
+        return true;
+      },
+    });
   }
 
   public enqueueInspectPropWarmup(
-    _itemId: string,
+    itemId: string,
     targetOrFactory: THREE.Object3D | (() => THREE.Object3D | null),
-    _renderer: THREE.WebGLRenderer,
-    _camera: THREE.Camera,
-    _scene: THREE.Scene,
+    renderer: THREE.WebGLRenderer,
+    camera: THREE.Camera,
+    scene: THREE.Scene,
     options?: InspectPropWarmupOptions,
   ): boolean {
     if (this.disposed) return false;
-    if (typeof targetOrFactory === 'function') {
-      targetOrFactory();
-    }
-    options?.onComplete?.();
-    return false;
+    const jobId = `inspect_warmup:${itemId}`;
+    if (this.enqueuedIds.has(jobId)) return false;
+
+    return this.enqueue({
+      id: jobId,
+      tag: options?.tag ?? 'global',
+      priority: options?.priority ?? 'normal',
+      run: () => {
+        const target =
+          typeof targetOrFactory === 'function' ? targetOrFactory() : targetOrFactory;
+        if (!target) {
+          options?.onComplete?.();
+          return true;
+        }
+        this.enqueueHiddenCompileWarmup(
+          `inspect_gpu:${itemId}`,
+          target,
+          renderer,
+          camera,
+          scene,
+          options,
+        );
+        return true;
+      },
+    });
   }
 
   public cancelTag(tag: string): void {
@@ -900,16 +1014,30 @@ export class PredictiveStager {
     return null;
   }
 
+  private isChainVisible(obj: THREE.Object3D, scene: THREE.Scene): boolean {
+    let cur: THREE.Object3D | null = obj;
+    while (cur) {
+      if (!cur.visible) return false;
+      if (cur === scene) return true;
+      cur = cur.parent;
+    }
+    return false;
+  }
+
+  private subtreeContainsVisibleLight(root: THREE.Object3D): boolean {
+    let found = false;
+    root.traverseVisible((obj) => {
+      if (obj instanceof THREE.Light) {
+        found = true;
+      }
+    });
+    return found;
+  }
+
   private pumpNextCompileJob(): void {
     while (this.compileQueue.length > 0) {
       const job = this.compileQueue.shift()!;
       if (job.canceled || this.disposed) {
-        this.compileIds.delete(job.id);
-        continue;
-      }
-
-      // Skip detached or hidden targets without forcing texture uploads
-      if (!job.target.visible) {
         this.compileIds.delete(job.id);
         continue;
       }
@@ -930,8 +1058,16 @@ export class PredictiveStager {
       this.compileInFlight = true;
       this.activeCompileJob = job;
 
+      // In Three.js WebGLRenderer, passing a separate targetScene duplicates any visible lights
+      // contained inside `target`. Compile the full scene when `target` holds lights (or matches scene),
+      // and pass `(target, camera, scene)` only for lightless subtrees attached to scene.
+      const hasLights = this.subtreeContainsVisibleLight(job.target);
+      const compileTarget =
+        hasLights || job.target === job.scene || !job.target.parent ? job.scene : job.target;
+      const targetScene = compileTarget === job.scene ? undefined : job.scene;
+
       void rendererAny
-        .compileAsync(job.target, job.camera, job.scene)
+        .compileAsync(compileTarget, job.camera, targetScene)
         .catch(() => {
           // Ignore WebGL context-loss or disposed-material compile errors
         })

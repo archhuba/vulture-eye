@@ -5,11 +5,11 @@ export const HINT_ITEM_ID_PREFIX = 'hint_sketch_';
 
 export const HINT_PUZZLE_MAX_LEVELS: Record<HintPuzzleId, number> = {
   living_room_box: 4,
-  living_room_paintings: 3,
-  study_library: 4,
+  living_room_paintings: 5,
+  study_library: 5,
   kitchen_radio_clock: 4,
-  oldman_chess: 4,
-  oldman_floorboard: 4,
+  oldman_chess: 5,
+  oldman_floorboard: 5,
 };
 
 export interface HintDetectionContext {
@@ -25,6 +25,8 @@ export interface HintDetectionContext {
 
   // Progression flags (from CheshmEngine)
   boxUnlocked: boolean;
+  doorUnlocked?: boolean;
+  paintingsPuzzleActive?: boolean;
   canvasPuzzleSolved: boolean;
   hollowBookCollected: boolean;
   hasKitchenKey: boolean;
@@ -193,7 +195,7 @@ export class HintSystem {
     // Act 2 — Old Kitchen
     if (ctx.inKitchen) {
       if (!ctx.kitchenStairwellKeyTaken) return 'kitchen_radio_clock';
-      return 'oldman_chess';
+      return null;
     }
 
     // Act 2 — Study / Library
@@ -203,17 +205,26 @@ export class HintSystem {
       return null;
     }
 
-    // Act 1 — Starting Living Room (prioritize Living Room puzzles while unsolved)
+    // Living Room (Visit 1: Lockbox -> Lantern reveal; Visit 2: 4 Wall Paintings)
     if (ctx.livingRoomZoneActive && !ctx.boxUnlocked) {
       return 'living_room_box';
     }
-    if (ctx.livingRoomZoneActive && !ctx.canvasPuzzleSolved) {
+    if (
+      ctx.livingRoomZoneActive &&
+      Boolean(ctx.paintingsPuzzleActive) &&
+      !ctx.canvasPuzzleSolved
+    ) {
       return 'living_room_paintings';
+    }
+    if (ctx.livingRoomZoneActive && !ctx.paintingsPuzzleActive && !ctx.doorUnlocked) {
+      return null;
     }
 
     // Hallway / transitional areas: guide toward the next unsolved puzzle in story order
     if (!ctx.boxUnlocked) return 'living_room_box';
-    if (!ctx.canvasPuzzleSolved) return 'living_room_paintings';
+    if (Boolean(ctx.paintingsPuzzleActive) && !ctx.canvasPuzzleSolved) {
+      return 'living_room_paintings';
+    }
     if (!ctx.hollowBookCollected && !ctx.hasKitchenKey && !ctx.kitchenDoorUnlocked) {
       return 'study_library';
     }

@@ -84,6 +84,125 @@ interface GameHUDProps {
   onRestartEternalLoop: () => void;
 }
 
+export interface BrightnessCalibrationOverlayProps {
+  settings: GameSettings;
+  onUpdateSettings: (next: GameSettings) => void;
+  onConfirm: () => void;
+}
+
+export const BrightnessCalibrationOverlay: React.FC<BrightnessCalibrationOverlayProps> = ({
+  settings,
+  onUpdateSettings,
+  onConfirm,
+}) => {
+  const lang = settings.language;
+  const copy = COPY[lang];
+  const clampedBrightness = Math.min(2.4, Math.max(0.5, settings.brightnessCalibration));
+  // Calibration eye opacity responds smoothly across the 0.50 .. 2.40 brightness range
+  const eyeVisibility = Math.min(
+    0.92,
+    Math.max(0.015, (clampedBrightness - 0.44) * 0.34),
+  );
+
+  const toggleLanguage = () => {
+    onUpdateSettings({
+      ...settings,
+      language: lang === 'fa' ? 'en' : 'fa',
+    });
+  };
+
+  return (
+    <div className="pointer-events-auto fixed inset-0 z-40 flex h-[100dvh] items-center justify-center bg-[#020305] p-6 [@media(max-height:520px)]:p-3">
+      <div className="max-h-[90dvh] w-full max-w-[92vw] overflow-y-auto border border-[#E2D6C2]/15 bg-[#040609] p-7 text-center sm:max-w-lg [@media(max-height:520px)]:p-4">
+        <div className="flex items-center justify-between border-b border-[#E2D6C2]/10 pb-3 [@media(max-height:520px)]:pb-2">
+          <span className="text-xs font-medium text-[#B8B0A0]">
+            {copy.calibrationTitle}
+          </span>
+          <button
+            type="button"
+            onClick={toggleLanguage}
+            className="flex cursor-pointer items-center gap-1.5 border border-[#E2D6C2]/15 bg-[#0B0E14] px-2.5 py-1 text-xs text-[#D6CFC0] hover:border-[#E8A246]"
+          >
+            <Globe className="h-3.5 w-3.5 text-[#E8A246]" />
+            <span>{lang === 'fa' ? 'English' : 'فارسی'}</span>
+          </button>
+        </div>
+
+        {/* Pitch-dark box housing the barely-visible vulture eye emblem */}
+        <div className="mt-6 flex h-36 items-center justify-center border border-[#141820] bg-[#010203] [@media(max-height:520px)]:mt-3 [@media(max-height:520px)]:h-24">
+          <svg
+            viewBox="0 0 180 96"
+            className="h-20 w-40 transition-opacity duration-75 [@media(max-height:520px)]:h-14 [@media(max-height:520px)]:w-28"
+            style={{ opacity: eyeVisibility }}
+            aria-hidden="true"
+          >
+            <path
+              d="M12 48 Q90 4 168 48 Q90 92 12 48 Z"
+              fill="none"
+              stroke="#D9E2F2"
+              strokeWidth="2.5"
+            />
+            <circle
+              cx="90"
+              cy="48"
+              r="22"
+              fill="none"
+              stroke="#D9E2F2"
+              strokeWidth="2"
+            />
+            <circle cx="90" cy="48" r="8" fill="#D9E2F2" />
+          </svg>
+        </div>
+
+        <p className="mt-5 text-sm leading-relaxed text-[#B9B2A4] [@media(max-height:520px)]:mt-2.5 [@media(max-height:520px)]:text-xs">
+          {copy.calibrationInstruction}
+        </p>
+
+        <div className="mt-5 [@media(max-height:520px)]:mt-2.5">
+          <input
+            type="range"
+            min={0.5}
+            max={2.4}
+            step={0.05}
+            value={clampedBrightness}
+            onChange={(e) =>
+              onUpdateSettings({
+                ...settings,
+                brightnessCalibration: Number(e.target.value),
+              })
+            }
+            className="w-full cursor-pointer accent-[#E8A246]"
+          />
+          <div className="mt-1.5 flex justify-between text-[11px] font-mono-num text-[#7E8796]">
+            <span>0.50</span>
+            <span>{clampedBrightness.toFixed(2)}</span>
+            <span>2.40</span>
+          </div>
+        </div>
+
+        <div className="mt-6 flex items-center justify-between gap-3 [@media(max-height:520px)]:mt-3">
+          <button
+            type="button"
+            onClick={() =>
+              onUpdateSettings({ ...settings, brightnessCalibration: 1.0 })
+            }
+            className="cursor-pointer border border-[#E2D6C2]/15 bg-[#0C1016] px-4 py-2 text-xs text-[#C7C0B2] hover:border-[#E8A246] [@media(max-height:520px)]:py-1.5"
+          >
+            {copy.calibrationReset}
+          </button>
+          <button
+            type="button"
+            onClick={onConfirm}
+            className="cursor-pointer bg-[#E8A246] px-6 py-2.5 text-xs font-semibold text-[#090C11] hover:bg-[#F2B35E] [@media(max-height:520px)]:py-1.5"
+          >
+            {copy.calibrationConfirm}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
 export const GameHUD: React.FC<GameHUDProps> = ({
   hud,
   settings,
@@ -286,12 +405,6 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       </div>
     );
   }
-
-  // Calibration eye opacity responds directly to brightness slider
-  const eyeVisibility = Math.min(
-    0.9,
-    Math.max(0.015, (settings.brightnessCalibration - 0.38) * 0.24),
-  );
 
   const stepLockDigit = (idx: 0 | 1 | 2, delta: number) => {
     onDialClick();
@@ -1012,94 +1125,11 @@ export const GameHUD: React.FC<GameHUDProps> = ({
 
       {/* First-Launch Brightness Calibration Screen */}
       {hud.phase === 'calibration' && (
-        <div className="pointer-events-auto fixed inset-0 z-40 flex h-[100dvh] items-center justify-center bg-[#020305] p-6 [@media(max-height:520px)]:p-3">
-          <div className="max-h-[90dvh] w-full max-w-[92vw] overflow-y-auto border border-[#E2D6C2]/15 bg-[#040609] p-7 text-center sm:max-w-lg [@media(max-height:520px)]:p-4">
-            <div className="flex items-center justify-between border-b border-[#E2D6C2]/10 pb-3 [@media(max-height:520px)]:pb-2">
-              <span className="text-xs font-medium text-[#B8B0A0]">
-                {copy.calibrationTitle}
-              </span>
-              <button
-                type="button"
-                onClick={toggleLanguage}
-                className="flex items-center gap-1.5 border border-[#E2D6C2]/15 bg-[#0B0E14] px-2.5 py-1 text-xs text-[#D6CFC0] hover:border-[#E8A246]"
-              >
-                <Globe className="h-3.5 w-3.5 text-[#E8A246]" />
-                <span>{lang === 'fa' ? 'English' : 'فارسی'}</span>
-              </button>
-            </div>
-
-            {/* Pitch-dark box housing the barely-visible vulture eye emblem */}
-            <div className="mt-6 flex h-36 items-center justify-center border border-[#141820] bg-[#010203] [@media(max-height:520px)]:mt-3 [@media(max-height:520px)]:h-24">
-              <svg
-                viewBox="0 0 180 96"
-                className="h-20 w-40 transition-opacity duration-75 [@media(max-height:520px)]:h-14 [@media(max-height:520px)]:w-28"
-                style={{ opacity: eyeVisibility }}
-                aria-hidden="true"
-              >
-                <path
-                  d="M12 48 Q90 4 168 48 Q90 92 12 48 Z"
-                  fill="none"
-                  stroke="#D9E2F2"
-                  strokeWidth="2.5"
-                />
-                <circle
-                  cx="90"
-                  cy="48"
-                  r="22"
-                  fill="none"
-                  stroke="#D9E2F2"
-                  strokeWidth="2"
-                />
-                <circle cx="90" cy="48" r="8" fill="#D9E2F2" />
-              </svg>
-            </div>
-
-            <p className="mt-5 text-sm leading-relaxed text-[#B9B2A4] [@media(max-height:520px)]:mt-2.5 [@media(max-height:520px)]:text-xs">
-              {copy.calibrationInstruction}
-            </p>
-
-            <div className="mt-5 [@media(max-height:520px)]:mt-2.5">
-              <input
-                type="range"
-                min={0.45}
-                max={1.65}
-                step={0.05}
-                value={settings.brightnessCalibration}
-                onChange={(e) =>
-                  onUpdateSettings({
-                    ...settings,
-                    brightnessCalibration: Number(e.target.value),
-                  })
-                }
-                className="w-full accent-[#E8A246]"
-              />
-              <div className="mt-1.5 flex justify-between text-[11px] font-mono-num text-[#7E8796]">
-                <span>0.45</span>
-                <span>{settings.brightnessCalibration.toFixed(2)}</span>
-                <span>1.65</span>
-              </div>
-            </div>
-
-            <div className="mt-6 flex items-center justify-between gap-3 [@media(max-height:520px)]:mt-3">
-              <button
-                type="button"
-                onClick={() =>
-                  onUpdateSettings({ ...settings, brightnessCalibration: 1.0 })
-                }
-                className="border border-[#E2D6C2]/15 bg-[#0C1016] px-4 py-2 text-xs text-[#C7C0B2] hover:border-[#E8A246] [@media(max-height:520px)]:py-1.5"
-              >
-                {copy.calibrationReset}
-              </button>
-              <button
-                type="button"
-                onClick={onConfirmCalibration}
-                className="cursor-pointer bg-[#E8A246] px-6 py-2.5 text-xs font-semibold text-[#090C11] hover:bg-[#F2B35E] [@media(max-height:520px)]:py-1.5"
-              >
-                {copy.calibrationConfirm}
-              </button>
-            </div>
-          </div>
-        </div>
+        <BrightnessCalibrationOverlay
+          settings={settings}
+          onUpdateSettings={onUpdateSettings}
+          onConfirm={onConfirmCalibration}
+        />
       )}
 
       {/* Title Curtain Overlay */}

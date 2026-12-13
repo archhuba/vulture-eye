@@ -272,6 +272,39 @@ export function isActionKeyPressed(
   return false;
 }
 
+const GUARDED_MODIFIER_AND_TAB_CODES = new Set<string>([
+  'ControlLeft',
+  'ControlRight',
+  'ShiftLeft',
+  'ShiftRight',
+  'AltLeft',
+  'AltRight',
+  'Tab',
+]);
+
+export function isGuardedModifierOrTabCode(code: string): boolean {
+  return GUARDED_MODIFIER_AND_TAB_CODES.has(code);
+}
+
+export function isGameplayKeyCode(code: string, keybinds: KeybindsMap): boolean {
+  if (GUARDED_MODIFIER_AND_TAB_CODES.has(code)) return true;
+  if (
+    code === 'ArrowUp' ||
+    code === 'ArrowDown' ||
+    code === 'ArrowLeft' ||
+    code === 'ArrowRight' ||
+    code === 'Space'
+  ) {
+    return true;
+  }
+  for (const action of ALL_ACTIONS) {
+    if (action !== 'pause' && matchesActionCode(code, keybinds, action)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 const SPECIAL_KEY_LABELS: Record<string, { fa: string; en: string }> = {
   Space: { fa: 'Space', en: 'Space' },
   Tab: { fa: 'Tab', en: 'Tab' },

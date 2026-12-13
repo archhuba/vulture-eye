@@ -484,8 +484,17 @@ function buildVultureEyeReflectionTexture(anisotropy: number): THREE.CanvasTextu
   return tex;
 }
 
-export function createProceduralTextures(anisotropy: number): ProceduralTexturePack {
-  // 1. Scratched, Warped, Aged Dark Floorboards (Color + Bump + Roughness)
+function* proceduralTextureSteps(
+  anisotropy: number,
+): Generator<number, ProceduralTexturePack, void> {
+  const createdForCleanup: THREE.Texture[] = [];
+  const track = <T extends THREE.Texture>(tex: T): T => {
+    createdForCleanup.push(tex);
+    return tex;
+  };
+  let completed = false;
+  try {
+    // 1. Scratched, Warped, Aged Dark Floorboards (Color + Bump + Roughness)
   const [floorCanvas, fCtx] = createCanvas(1024, 1024);
   const [floorBumpCanvas, fbCtx] = createCanvas(1024, 1024);
   const [floorRoughCanvas, frCtx] = createCanvas(1024, 1024);
@@ -578,6 +587,8 @@ export function createProceduralTextures(anisotropy: number): ProceduralTextureP
     fCtx.fill();
   }
 
+  yield 0.1;
+
   // 2. Peeling, Damp-Stained 30-Year-Old Wallpaper (Color + Bump + Roughness)
   const [wallCanvas, wCtx] = createCanvas(512, 512);
   const [wallBumpCanvas, wbCtx] = createCanvas(512, 512);
@@ -658,6 +669,8 @@ export function createProceduralTextures(anisotropy: number): ProceduralTextureP
     wCtx.arc(rx, ry, r, 0, Math.PI * 2);
     wCtx.fill();
   }
+
+  yield 0.18;
 
   // 3. Dark Warped Oak Furniture Wood
   const [oakCanvas, oCtx] = createCanvas(512, 512);
@@ -740,6 +753,8 @@ export function createProceduralTextures(anisotropy: number): ProceduralTextureP
     cCtx.fill();
   }
 
+  yield 0.25;
+
   // 6. Worn Traditional Persian Rug (Faded Crimson, Indigo, Gold Medallion)
   const [rugCanvas, rCtx] = createCanvas(1024, 1024);
   const [rugBumpCanvas, rbCtx] = createCanvas(1024, 1024);
@@ -813,6 +828,8 @@ export function createProceduralTextures(anisotropy: number): ProceduralTextureP
     rbCtx.fillStyle = y % 6 === 0 ? 'rgba(220,220,220,0.16)' : 'rgba(45,45,45,0.16)';
     rbCtx.fillRect(0, y, 1024, 1);
   }
+
+  yield 0.34;
 
   // 7. Wall Calendar with Circled 8 (Non-prompt visual clue)
   const [calCanvas, calCtx] = createCanvas(256, 320);
@@ -922,6 +939,8 @@ export function createProceduralTextures(anisotropy: number): ProceduralTextureP
   rxCtx.moveTo(212, 272);
   rxCtx.lineTo(298, 272);
   rxCtx.stroke();
+
+  yield 0.41;
 
   // 10. Four Distinct Gothic-Persian Oil Paintings with Aged Cracked Varnish
   const applyOilVarnishAndCracks = (
@@ -1314,6 +1333,56 @@ export function createProceduralTextures(anisotropy: number): ProceduralTextureP
 
   let lastCrtUpdate = -1;
   let lastSilhouetteMode = false;
+  let crtPrngSeed = 0x51a7c3f1;
+  let crtSilBuffers: {
+    rawShape: Float32Array;
+    eyeGlow: Float32Array;
+    vig: Float32Array;
+  } | null = null;
+
+  const ensureCrtSilhouetteBuffers = () => {
+    if (crtSilBuffers) return crtSilBuffers;
+    const total = CRT_W * CRT_H;
+    const rawShape = new Float32Array(total);
+    const eyeGlow = new Float32Array(total);
+    const vig = new Float32Array(total);
+    const baseCx = 0.49;
+
+    for (let y = 0; y < CRT_H; y++) {
+      const ny = (y + 0.5) / CRT_H;
+      const vy = Math.abs(ny - 0.5) * 2.0;
+      const headDy = (ny - 0.37) / 0.138;
+      const shoulderT = Math.max(0, ny - 0.54);
+      const halfW =
+        ny < 0.545 ? 0.046 : 0.046 + 0.195 * (1 - Math.exp(-shoulderT * 6.8));
+      const leDy = (ny - 0.352) * 1.35;
+
+      for (let x = 0; x < CRT_W; x++) {
+        const idx = y * CRT_W + x;
+        const nx = (x + 0.5) / CRT_W;
+        const vx = Math.abs(nx - 0.5) * 2.0;
+        const edgeDist = Math.max(vx, vy);
+        vig[idx] = edgeDist > 0.86 ? Math.max(0.18, 1 - (edgeDist - 0.86) * 4.5) : 1.0;
+
+        const sx = nx - baseCx;
+        const headDx = sx / 0.092;
+        const headDist = Math.sqrt(headDx * headDx + headDy * headDy) - 1.0;
+        const torsoDist = ny > 0.44 ? (Math.abs(sx) - halfW) * 5.2 : 1.0;
+        rawShape[idx] = Math.min(headDist, torsoDist);
+
+        const leDx = nx - (baseCx - 0.031);
+        const reDx = nx - (baseCx + 0.031);
+        const eg =
+          Math.exp(-(leDx * leDx + leDy * leDy) / 0.00022) +
+          Math.exp(-(reDx * reDx + leDy * leDy) / 0.00022);
+        eyeGlow[idx] = eg > 0.01 ? eg : 0;
+      }
+    }
+
+    crtSilBuffers = { rawShape, eyeGlow, vig };
+    return crtSilBuffers;
+  };
+
   const updateCrtStatic = (elapsed: number, showSilhouette = false, force = false) => {
     if (!force && showSilhouette === lastSilhouetteMode && elapsed - lastCrtUpdate < 0.042) {
       return;
@@ -1323,27 +1392,31 @@ export function createProceduralTextures(anisotropy: number): ProceduralTextureP
 
     const data = crtImage.data;
     const scanY = Math.floor((elapsed * 42) % CRT_H);
+    let seed = crtPrngSeed;
 
     if (!showSilhouette) {
       for (let y = 0; y < CRT_H; y++) {
         const scanBoost = Math.abs(y - scanY) < 5 ? 36 : 0;
-        const lineDim = y % 2 === 0 ? 0.86 : 1.0;
+        const lineDim = (y & 1) === 0 ? 0.86 : 1.0;
         for (let x = 0; x < CRT_W; x++) {
           const idx = (y * CRT_W + x) * 4;
-          const n = Math.floor((Math.random() * 145 + scanBoost) * lineDim);
+          seed = (Math.imul(seed, 1664525) + 1013904223) | 0;
+          const rnd = (seed >>> 24) * 0.5686; // [0..145]
+          const n = ((rnd + scanBoost) * lineDim) | 0;
           data[idx] = n;
-          data[idx + 1] = Math.min(255, n + 6);
-          data[idx + 2] = Math.min(255, n + 14);
+          data[idx + 1] = n < 249 ? n + 6 : 255;
+          data[idx + 2] = n < 241 ? n + 14 : 255;
           data[idx + 3] = 255;
         }
       }
+      crtPrngSeed = seed;
       crtCtx.putImageData(crtImage, 0, 0);
       crtStaticTexture.needsUpdate = true;
       return;
     }
 
     // Heavy static snow + bright horizontal tracking bands + fuzzy dark human silhouette with glowing eyes
-    const cx = 0.49 + Math.sin(elapsed * 1.45) * 0.004;
+    const { rawShape, eyeGlow, vig } = ensureCrtSilhouetteBuffers();
     const bar1Y = (elapsed * 0.14 + 0.28) % 1.0;
     const bar2Y = (elapsed * 0.09 + 0.72) % 1.0;
     const eyePulse = 0.84 + 0.16 * Math.sin(elapsed * 7.2);
@@ -1354,108 +1427,85 @@ export function createProceduralTextures(anisotropy: number): ProceduralTextureP
       const dBar2 = Math.abs(ny - bar2Y);
       const barBoost =
         Math.max(0, 1 - dBar1 / 0.065) * 68 + Math.max(0, 1 - dBar2 / 0.045) * 48;
-      const lineDim = y % 2 === 0 ? 0.91 : 1.0;
-      const rowJitter = (Math.sin(ny * 74 + elapsed * 31) * 0.5 + (Math.random() - 0.5)) * 0.006;
+      const lineDim = (y & 1) === 0 ? 0.91 : 1.0;
+      const rowOffset = y * CRT_W;
 
       for (let x = 0; x < CRT_W; x++) {
-        const nx = (x + 0.5) / CRT_W;
-        const idx = (y * CRT_W + x) * 4;
+        const pIdx = rowOffset + x;
+        const idx = pIdx * 4;
 
-        // Rounded CRT bezel vignette
-        const vx = Math.abs(nx - 0.5) * 2.0;
-        const vy = Math.abs(ny - 0.5) * 2.0;
-        const edgeDist = Math.max(vx, vy);
-        const vig = edgeDist > 0.86 ? Math.max(0.18, 1 - (edgeDist - 0.86) * 4.5) : 1.0;
+        seed = (Math.imul(seed, 1664525) + 1013904223) | 0;
+        const r1 = (seed >>> 24) / 255;
+        seed = (Math.imul(seed, 1664525) + 1013904223) | 0;
+        const r2 = ((seed >>> 24) / 255) - 0.5;
 
-        // Raw monochrome snow background
-        const snowRaw = (88 + Math.random() * 145 + barBoost) * lineDim;
+        const snowRaw = (88 + r1 * 145 + barBoost) * lineDim;
+        const silRaw = 1 - (rawShape[pIdx] + r2 * 0.42 + 0.08) / 0.28;
+        const silMask = silRaw <= 0 ? 0 : silRaw >= 1 ? 1 : silRaw;
 
-        // Silhouette signed-distance approximation: head + neck + sloping shoulders
-        const sx = nx - cx + rowJitter;
-        const headDx = sx / 0.092;
-        const headDy = (ny - 0.37) / 0.138;
-        const headDist = Math.sqrt(headDx * headDx + headDy * headDy) - 1.0;
-
-        let torsoDist = 1.0;
-        if (ny > 0.44) {
-          const shoulderT = Math.max(0, ny - 0.54);
-          const halfW =
-            ny < 0.545
-              ? 0.046
-              : 0.046 + 0.195 * (1 - Math.exp(-shoulderT * 6.8));
-          torsoDist = (Math.abs(sx) - halfW) * 5.2;
-        }
-        const rawShape = Math.min(headDist, torsoDist);
-        // Fuzzy static-chewed perimeter so the shadow blends organically into the snow
-        const fuzz = (Math.random() - 0.5) * 0.36 + (Math.random() - 0.5) * 0.18;
-        const silMask = Math.min(1, Math.max(0, 1 - (rawShape + fuzz + 0.08) / 0.28));
-
-        // Faint static speckling still leaks inside the dark silhouette
-        const darkBody = 12 + Math.random() * 24 + barBoost * 0.08;
+        const darkBody = 12 + r1 * 24 + barBoost * 0.08;
         let lum = snowRaw * (1 - silMask * 0.93) + darkBody * silMask;
 
-        // Two faint glowing white eyes inside the upper head
-        const leDx = nx - (cx - 0.031);
-        const leDy = (ny - 0.352) * 1.35;
-        const reDx = nx - (cx + 0.031);
-        const reDy = (ny - 0.352) * 1.35;
-        const eyeGlow =
-          Math.exp(-(leDx * leDx + leDy * leDy) / 0.00022) +
-          Math.exp(-(reDx * reDx + reDy * reDy) / 0.00022);
-        if (eyeGlow > 0.01) {
-          const eyeNoise = 0.85 + Math.random() * 0.3;
-          lum += eyeGlow * 215 * eyePulse * eyeNoise;
+        const eg = eyeGlow[pIdx];
+        if (eg > 0) {
+          lum += eg * 215 * eyePulse * (0.85 + r1 * 0.3);
         }
 
-        const out = Math.min(255, Math.max(0, Math.floor(lum * vig)));
+        const outRaw = (lum * vig[pIdx]) | 0;
+        const out = outRaw < 0 ? 0 : outRaw > 255 ? 255 : outRaw;
         data[idx] = out;
-        data[idx + 1] = Math.min(255, Math.floor(out * 1.01));
-        data[idx + 2] = Math.min(255, Math.floor(out * 1.03));
+        data[idx + 1] = out < 252 ? out + ((out * 0.01) | 0) : 255;
+        data[idx + 2] = out < 248 ? out + ((out * 0.03) | 0) : 255;
         data[idx + 3] = 255;
       }
     }
+    crtPrngSeed = seed;
     crtCtx.putImageData(crtImage, 0, 0);
     crtStaticTexture.needsUpdate = true;
   };
 
-  const woodFloorColor = finalizeColorTexture(floorCanvas, anisotropy, 4.5, 5.5);
-  const woodFloorBump = finalizeDataTexture(floorBumpCanvas, anisotropy, 4.5, 5.5);
-  const woodFloorRoughness = finalizeDataTexture(floorRoughCanvas, anisotropy, 4.5, 5.5);
-  const wallpaperColor = finalizeColorTexture(wallCanvas, anisotropy, 5.5, 2.2);
-  const wallpaperBump = finalizeDataTexture(wallBumpCanvas, anisotropy, 5.5, 2.2);
-  const wallpaperRoughness = finalizeDataTexture(wallRoughCanvas, anisotropy, 5.5, 2.2);
-  const darkOakColor = finalizeColorTexture(oakCanvas, anisotropy, 1, 1);
-  const darkOakBump = finalizeDataTexture(oakBumpCanvas, anisotropy, 1, 1);
-  const darkOakRoughness = finalizeDataTexture(oakRoughCanvas, anisotropy, 1, 1);
-  const brickColor = finalizeColorTexture(brickCanvas, anisotropy, 1.5, 1.5);
-  const brickBump = finalizeDataTexture(brickBumpCanvas, anisotropy, 1.5, 1.5);
-  const clothSheetColor = finalizeColorTexture(clothCanvas, anisotropy, 1.5, 1.5);
-  const clothSheetBump = finalizeDataTexture(clothBumpCanvas, anisotropy, 1.5, 1.5);
-  const persianRugColor = finalizeColorTexture(rugCanvas, anisotropy, 1, 1);
-  const persianRugBump = finalizeDataTexture(rugBumpCanvas, anisotropy, 1, 1);
-  const calendarColor = finalizeColorTexture(calCanvas, anisotropy, 1, 1);
-  const portraitColor = finalizeColorTexture(portCanvas, anisotropy, 1, 1);
-  const portraitBackColor = finalizeColorTexture(portBackCanvas, anisotropy, 1, 1);
-  const prescriptionColor = finalizeColorTexture(rxCanvas, anisotropy, 1, 1);
-  const paintingOldMan = makeGothicPainting('old_man');
-  const paintingEyeClock = makeGothicPainting('eye_clock');
-  const paintingShadowChair = makeGothicPainting('shadow_chair');
-  const paintingSplitMirror = makeGothicPainting('split_mirror');
-  const windowRainBump = finalizeDataTexture(rainCanvas, anisotropy, 1, 1);
-  const windowRainAlpha = finalizeDataTexture(rainAlphaCanvas, anisotropy, 1, 1);
-  const moonTexture = buildMoonTexture(anisotropy);
-  const dustSpriteTexture = buildRadialSpriteTexture(
+  const woodFloorColor = track(finalizeColorTexture(floorCanvas, anisotropy, 4.5, 5.5));
+  const woodFloorBump = track(finalizeDataTexture(floorBumpCanvas, anisotropy, 4.5, 5.5));
+  const woodFloorRoughness = track(finalizeDataTexture(floorRoughCanvas, anisotropy, 4.5, 5.5));
+  const wallpaperColor = track(finalizeColorTexture(wallCanvas, anisotropy, 5.5, 2.2));
+  const wallpaperBump = track(finalizeDataTexture(wallBumpCanvas, anisotropy, 5.5, 2.2));
+  const wallpaperRoughness = track(finalizeDataTexture(wallRoughCanvas, anisotropy, 5.5, 2.2));
+  const darkOakColor = track(finalizeColorTexture(oakCanvas, anisotropy, 1, 1));
+  const darkOakBump = track(finalizeDataTexture(oakBumpCanvas, anisotropy, 1, 1));
+  const darkOakRoughness = track(finalizeDataTexture(oakRoughCanvas, anisotropy, 1, 1));
+  const brickColor = track(finalizeColorTexture(brickCanvas, anisotropy, 1.5, 1.5));
+  const brickBump = track(finalizeDataTexture(brickBumpCanvas, anisotropy, 1.5, 1.5));
+  const clothSheetColor = track(finalizeColorTexture(clothCanvas, anisotropy, 1.5, 1.5));
+  const clothSheetBump = track(finalizeDataTexture(clothBumpCanvas, anisotropy, 1.5, 1.5));
+  const persianRugColor = track(finalizeColorTexture(rugCanvas, anisotropy, 1, 1));
+  const persianRugBump = track(finalizeDataTexture(rugBumpCanvas, anisotropy, 1, 1));
+  const calendarColor = track(finalizeColorTexture(calCanvas, anisotropy, 1, 1));
+  const portraitColor = track(finalizeColorTexture(portCanvas, anisotropy, 1, 1));
+  const portraitBackColor = track(finalizeColorTexture(portBackCanvas, anisotropy, 1, 1));
+  const prescriptionColor = track(finalizeColorTexture(rxCanvas, anisotropy, 1, 1));
+  const paintingOldMan = track(makeGothicPainting('old_man'));
+  const paintingEyeClock = track(makeGothicPainting('eye_clock'));
+  yield 0.48;
+  const paintingShadowChair = track(makeGothicPainting('shadow_chair'));
+  const paintingSplitMirror = track(makeGothicPainting('split_mirror'));
+  const windowRainBump = track(finalizeDataTexture(rainCanvas, anisotropy, 1, 1));
+  const windowRainAlpha = track(finalizeDataTexture(rainAlphaCanvas, anisotropy, 1, 1));
+  track(crtStaticTexture);
+  yield 0.54;
+  const moonTexture = track(buildMoonTexture(anisotropy));
+  const dustSpriteTexture = track(buildRadialSpriteTexture(
     'rgba(230, 240, 255, 1)',
     'rgba(180, 205, 240, 0.4)',
-  );
-  const steamSpriteTexture = buildRadialSpriteTexture(
+  ));
+  const steamSpriteTexture = track(buildRadialSpriteTexture(
     'rgba(220, 226, 232, 0.65)',
     'rgba(180, 190, 200, 0.2)',
-  );
-  const mirrorGlassColor = buildAntiqueMirrorTexture(anisotropy);
-  const vultureEyeReflection = buildVultureEyeReflectionTexture(anisotropy);
-  const hiddenDoorFa = buildHiddenDoorTexture('fa', anisotropy);
-  const hiddenDoorEn = buildHiddenDoorTexture('en', anisotropy);
+  ));
+  const mirrorGlassColor = track(buildAntiqueMirrorTexture(anisotropy));
+  const vultureEyeReflection = track(buildVultureEyeReflectionTexture(anisotropy));
+  const hiddenDoorFa = track(buildHiddenDoorTexture('fa', anisotropy));
+  const hiddenDoorEn = track(buildHiddenDoorTexture('en', anisotropy));
+  yield 0.62;
 
   // 13. Act 2 Study Puzzle 1: Razi Psychiatric Hospital Intake Form + Upside-Down Patient Scribble
   const buildStudyNoteTextures = (): {
@@ -2689,28 +2739,34 @@ export function createProceduralTextures(anisotropy: number): ProceduralTextureP
   };
 
   const studyNoteTextures = buildStudyNoteTextures();
-  const studyNoteColor = studyNoteTextures.front;
-  const studyNoteBackColor = studyNoteTextures.back;
-  const bookshelfPlaques = [1, 2, 3, 4].map((n) => buildBookshelfPlaqueTexture(n));
+  const studyNoteColor = track(studyNoteTextures.front);
+  const studyNoteBackColor = track(studyNoteTextures.back);
+  yield 0.69;
+  const bookshelfPlaques = [1, 2, 3, 4].map((n) => track(buildBookshelfPlaqueTexture(n)));
   const archiveLedgerTex = buildArchiveLedgerTextures();
-  const archiveLedgerSpineColor = archiveLedgerTex.spineColor;
-  const archiveLedgerSpineEmissive = archiveLedgerTex.spineEmissive;
-  const archiveLedgerCoverColor = archiveLedgerTex.coverColor;
-  const archivePageColor = buildArchivePageTexture();
-  const tornScrapColor = buildTornScrapTexture();
+  const archiveLedgerSpineColor = track(archiveLedgerTex.spineColor);
+  const archiveLedgerSpineEmissive = track(archiveLedgerTex.spineEmissive);
+  const archiveLedgerCoverColor = track(archiveLedgerTex.coverColor);
+  yield 0.76;
+  const archivePageColor = track(buildArchivePageTexture());
+  const tornScrapColor = track(buildTornScrapTexture());
+  yield 0.82;
   const crimsonMorseTex = buildCrimsonMorseCoverTextures();
-  const crimsonMorseCoverColor = crimsonMorseTex.color;
-  const crimsonMorseCoverBump = crimsonMorseTex.bump;
+  const crimsonMorseCoverColor = track(crimsonMorseTex.color);
+  const crimsonMorseCoverBump = track(crimsonMorseTex.bump);
+  yield 0.88;
   const kitchenTileTex = buildKitchenFloorTiles();
-  const kitchenTileColor = kitchenTileTex.color;
-  const kitchenTileBump = kitchenTileTex.bump;
-  const kitchenTileRoughness = kitchenTileTex.roughness;
+  const kitchenTileColor = track(kitchenTileTex.color);
+  const kitchenTileBump = track(kitchenTileTex.bump);
+  const kitchenTileRoughness = track(kitchenTileTex.roughness);
   const kitchenWallTileTex = buildKitchenWallTiles();
-  const kitchenWallTileColor = kitchenWallTileTex.color;
-  const kitchenWallTileBump = kitchenWallTileTex.bump;
-  const kitchenCounterNoteColor = buildKitchenCounterNoteTexture();
-  const morseChartColor = buildMorseChartTexture();
-  const clockFaceColor = buildClockFaceTexture();
+  const kitchenWallTileColor = track(kitchenWallTileTex.color);
+  const kitchenWallTileBump = track(kitchenWallTileTex.bump);
+  yield 0.94;
+  const kitchenCounterNoteColor = track(buildKitchenCounterNoteTexture());
+  const morseChartColor = track(buildMorseChartTexture());
+  const clockFaceColor = track(buildClockFaceTexture());
+  yield 0.97;
 
   const buildPuzzleCanvasTexture = (url: string): THREE.Texture => {
     const preloaded = getPreloadedPuzzleCanvasImage(url);
@@ -2753,10 +2809,10 @@ export function createProceduralTextures(anisotropy: number): ProceduralTextureP
   };
 
   const puzzleCanvasTextures: [THREE.Texture, THREE.Texture, THREE.Texture, THREE.Texture] = [
-    buildPuzzleCanvasTexture(PUZZLE_CANVAS_IMAGE_URLS[0]),
-    buildPuzzleCanvasTexture(PUZZLE_CANVAS_IMAGE_URLS[1]),
-    buildPuzzleCanvasTexture(PUZZLE_CANVAS_IMAGE_URLS[2]),
-    buildPuzzleCanvasTexture(PUZZLE_CANVAS_IMAGE_URLS[3]),
+    track(buildPuzzleCanvasTexture(PUZZLE_CANVAS_IMAGE_URLS[0])),
+    track(buildPuzzleCanvasTexture(PUZZLE_CANVAS_IMAGE_URLS[1])),
+    track(buildPuzzleCanvasTexture(PUZZLE_CANVAS_IMAGE_URLS[2])),
+    track(buildPuzzleCanvasTexture(PUZZLE_CANVAS_IMAGE_URLS[3])),
   ];
 
   const buildPuzzleDialMaskTexture = (): THREE.CanvasTexture => {
@@ -2781,8 +2837,9 @@ export function createProceduralTextures(anisotropy: number): ProceduralTextureP
     return tex;
   };
 
-  const puzzleDialMaskTexture = buildPuzzleDialMaskTexture();
+  const puzzleDialMaskTexture = track(buildPuzzleDialMaskTexture());
 
+  completed = true;
   return {
     woodFloorColor,
     woodFloorBump,
@@ -2894,4 +2951,46 @@ export function createProceduralTextures(anisotropy: number): ProceduralTextureP
       puzzleDialMaskTexture.dispose();
     },
   };
+  } finally {
+    if (!completed) {
+      for (let i = 0; i < createdForCleanup.length; i++) {
+        createdForCleanup[i].dispose();
+      }
+    }
+  }
+}
+
+export function createProceduralTextures(anisotropy: number): ProceduralTexturePack {
+  const gen = proceduralTextureSteps(anisotropy);
+  let step = gen.next();
+  while (!step.done) {
+    step = gen.next();
+  }
+  return step.value;
+}
+
+export async function createProceduralTexturesAsync(
+  anisotropy: number,
+  onStep?: (fraction: number) => void,
+  shouldAbort?: () => boolean,
+): Promise<ProceduralTexturePack | null> {
+  const gen = proceduralTextureSteps(anisotropy);
+  let step = gen.next();
+  while (!step.done) {
+    onStep?.(step.value);
+    await new Promise<void>((resolve) => {
+      if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(() => resolve());
+      } else {
+        setTimeout(resolve, 0);
+      }
+    });
+    if (shouldAbort?.()) {
+      gen.return(undefined as unknown as ProceduralTexturePack);
+      return null;
+    }
+    step = gen.next();
+  }
+  onStep?.(1);
+  return step.value;
 }

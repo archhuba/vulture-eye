@@ -206,9 +206,46 @@ export const OrientationBlockerOverlay: React.FC<OrientationBlockerOverlayProps>
   const [blocked, setBlocked] = useState<boolean>(() => isMobilePortraitBlocked());
 
   useEffect(() => {
+    let unblockTimer: number | null = null;
+    let unblockRaf = 0;
+
+    const clearPendingUnblock = () => {
+      if (unblockTimer !== null) {
+        window.clearTimeout(unblockTimer);
+        unblockTimer = null;
+      }
+      if (unblockRaf) {
+        window.cancelAnimationFrame(unblockRaf);
+        unblockRaf = 0;
+      }
+    };
+
     const evaluate = () => {
       const next = isMobilePortraitBlocked();
-      setBlocked((prev) => (prev !== next ? next : prev));
+      if (next) {
+        // Immediately lock/pause the moment the device enters portrait orientation
+        clearPendingUnblock();
+        setBlocked((prev) => (prev ? prev : true));
+        return;
+      }
+
+      // Wait briefly for iOS Safari / Android Chrome viewport relayout to settle
+      // after rotating from portrait to landscape before unblocking initialization/rendering.
+      setBlocked((prev) => {
+        if (!prev) return false;
+        if (unblockTimer === null && !unblockRaf) {
+          unblockTimer = window.setTimeout(() => {
+            unblockTimer = null;
+            unblockRaf = window.requestAnimationFrame(() => {
+              unblockRaf = 0;
+              if (!isMobilePortraitBlocked()) {
+                setBlocked(false);
+              }
+            });
+          }, 220);
+        }
+        return prev;
+      });
     };
 
     evaluate();
@@ -219,6 +256,7 @@ export const OrientationBlockerOverlay: React.FC<OrientationBlockerOverlayProps>
     scrOrientation?.addEventListener?.('change', evaluate);
 
     return () => {
+      clearPendingUnblock();
       window.removeEventListener('resize', evaluate);
       window.removeEventListener('orientationchange', evaluate);
       scrOrientation?.removeEventListener?.('change', evaluate);

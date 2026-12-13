@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { GameHUD } from './components/GameHUD';
+import { BrightnessCalibrationOverlay, GameHUD } from './components/GameHUD';
 import { LoadingScreen } from './components/LoadingScreen';
 import { MainMenu } from './components/MainMenu';
 import {
@@ -16,6 +16,10 @@ import {
   type SettingsState,
 } from './components/SettingsMenu';
 import { CheshmEngine, type MenuCameraView } from './game/CheshmEngine';
+import {
+  getAssetPreloadSnapshot,
+  subscribeAssetPreload,
+} from './game/core/assetPreloader';
 import type { CheckpointSaveData } from './game/core/saveManager';
 import { soundManager } from './game/core/soundManager';
 import { COPY } from './game/localization';
@@ -31,6 +35,23 @@ import type {
 } from './game/types';
 
 const SETTINGS_STORAGE_KEY = 'cheshm_settings_v1';
+const BRIGHTNESS_CALIBRATED_STORAGE_KEY = 'cheshm_brightness_calibrated_v1';
+
+function isBrightnessCalibrated(): boolean {
+  try {
+    return window.localStorage.getItem(BRIGHTNESS_CALIBRATED_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function markBrightnessCalibrated(): void {
+  try {
+    window.localStorage.setItem(BRIGHTNESS_CALIBRATED_STORAGE_KEY, '1');
+  } catch {
+    // Ignore storage quota or private browsing errors
+  }
+}
 
 const DEFAULT_SETTINGS: GameSettings = {
   language: DEFAULT_SETTINGS_STATE.language,
@@ -83,8 +104,8 @@ function loadPersistedSettings(): GameSettings {
       englishSubtitles: parsed.englishSubtitles === true,
       brightnessCalibration: clampNumber(
         parsed.brightnessCalibration,
-        0.45,
-        2.0,
+        0.5,
+        2.4,
         DEFAULT_SETTINGS.brightnessCalibration,
       ),
       mouseSensitivity: clampNumber(
@@ -188,13 +209,25 @@ export default function App() {
 
   const [settings, setSettings] = useState<GameSettings>(() => loadPersistedSettings());
   const settingsRef = useRef<GameSettings>(settings);
-  const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
-  const [bootProgress, setBootProgress] = useState<number>(8);
+  const [hud, setHud] = useState<HudSnapshot>(() => ({
+    ...INITIAL_HUD,
+    phase: isBrightnessCalibrated() ? 'menu' : 'calibration',
+  }));
+  const [bootProgress, setBootProgress] = useState<number>(0);
   const [bootStatus, setBootStatus] = useState<string>(
-    () => COPY[settings.language].loading.preparing,
+    () => COPY[settings.language].loading.audio,
   );
   const [bootReady, setBootReady] = useState<boolean>(false);
   const [hasEnteredHouse, setHasEnteredHouse] = useState<boolean>(false);
+  const [isOrientationBlocked, setIsOrientationBlocked] = useState<boolean>(() =>
+    isMobilePortraitBlocked(),
+  );
+  const [assetsPreloaded, setAssetsPreloaded] = useState<boolean>(
+    () => getAssetPreloadSnapshot().done,
+  );
+  const [bootAllowed, setBootAllowed] = useState<boolean>(
+    () => !isMobilePortraitBlocked() && getAssetPreloadSnapshot().done,
+  );
   const [engineGeneration, setEngineGeneration] = useState<number>(0);
   const autoStartLoopRef = useRef<boolean>(false);
   const preGameOptionsRef = useRef<PreGameOptions>({
@@ -205,98 +238,116 @@ export default function App() {
   useEffect(() => {
     document.documentElement.lang = settingsRef.current.language;
     document.documentElement.dir = settingsRef.current.language === 'fa' ? 'rtl' : 'ltr';
+  }, []);
+
+  useEffect(() => {
+    const snap = getAssetPreloadSnapshot();
+    if (snap.done) {
+      setAssetsPreloaded(true);
+      return;
+    }
+    return subscribeAssetPreload((next) => {
+      if (next.done) {
+        setAssetsPreloaded(true);
+      }
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!isOrientationBlocked && assetsPreloaded) {
+      setBootAllowed(true);
+    }
+  }, [isOrientationBlocked, assetsPreloaded]);
+
+  useEffect(() => {
+    if (!bootAllowed) return;
 
     let cancelled = false;
     let engine: CheshmEngine | null = null;
-    const timers: number[] = [];
-    let raf1 = 0;
-    let raf2 = 0;
+    let rafId = 0;
 
     if (engineGeneration > 0) {
       const shouldAutoStartLoop = autoStartLoopRef.current;
       autoStartLoopRef.current = false;
-      raf1 = window.requestAnimationFrame(() => {
+      rafId = window.requestAnimationFrame(() => {
         if (cancelled || !mountRef.current) return;
-        engine = new CheshmEngine(
-          mountRef.current,
-          settingsRef.current,
-          (snapshot) => {
-            setHud(snapshot);
-          },
-        );
-        engineRef.current = engine;
-        engine.setOrientationBlocked(isMobilePortraitBlocked());
-        if (shouldAutoStartLoop) {
-          engine.setRunAccessibilityOptions(preGameOptionsRef.current);
-          void (async () => {
-            await engine?.unlockAudio();
+        void (async () => {
+          const created = await CheshmEngine.createAsync(
+            mountRef.current!,
+            settingsRef.current,
+            (snapshot) => {
+              setHud(snapshot);
+            },
+            undefined,
+            { startInCalibration: !isBrightnessCalibrated() },
+          );
+          if (cancelled) {
+            created.dispose();
+            return;
+          }
+          engine = created;
+          engineRef.current = created;
+          created.setOrientationBlocked(isMobilePortraitBlocked());
+          if (shouldAutoStartLoop) {
+            created.setRunAccessibilityOptions(preGameOptionsRef.current);
+            await created.unlockAudio();
             if (!cancelled) {
-              await engine?.startFromAct1Loop();
+              await created.startFromAct1Loop();
             }
-          })();
-        } else {
-          void engine.unlockAudio();
-        }
+          } else {
+            await created.unlockAudio();
+          }
+        })();
       });
 
       return () => {
         cancelled = true;
-        window.cancelAnimationFrame(raf1);
+        window.cancelAnimationFrame(rafId);
         engine?.dispose();
         engineRef.current = null;
       };
     }
 
-    // Yield two initial paints + a brief delay so LoadingScreen renders smoothly
-    // and asset preloading advances off 0% before synchronous WebGL scene setup runs.
-    raf1 = window.requestAnimationFrame(() => {
-      if (cancelled) return;
-      raf2 = window.requestAnimationFrame(() => {
-        if (cancelled) return;
-        const loadingCopy = COPY[settingsRef.current.language].loading;
-        setBootProgress(28);
-        setBootStatus(loadingCopy.building);
+    rafId = window.requestAnimationFrame(() => {
+      if (cancelled || !mountRef.current) return;
+      const loadingCopy = COPY[settingsRef.current.language].loading;
+      setBootProgress(85);
+      setBootStatus(loadingCopy.building);
 
-        const tBuild = window.setTimeout(() => {
-          if (cancelled || !mountRef.current) return;
-          engine = new CheshmEngine(mountRef.current, settingsRef.current, (snapshot) => {
+      void (async () => {
+        const created = await CheshmEngine.createAsync(
+          mountRef.current!,
+          settingsRef.current,
+          (snapshot) => {
             setHud(snapshot);
-          });
-          engineRef.current = engine;
-          engine.setOrientationBlocked(isMobilePortraitBlocked());
-
-          setBootProgress(72);
-          setBootStatus(COPY[settingsRef.current.language].loading.shaders);
-
-          // Allow WebGL pipeline and shaders to render initial frames cleanly
-          const tAudio = window.setTimeout(() => {
+          },
+          (progress, statusKey) => {
             if (cancelled) return;
-            setBootProgress(92);
-            setBootStatus(COPY[settingsRef.current.language].loading.audio);
-
-            const tDone = window.setTimeout(() => {
-              if (cancelled) return;
-              setBootProgress(100);
-              setBootStatus(COPY[settingsRef.current.language].loading.ready);
-              setBootReady(true);
-            }, 220);
-            timers.push(tDone);
-          }, 180);
-          timers.push(tAudio);
-        }, 180);
-        timers.push(tBuild);
-      });
+            setBootProgress(progress);
+            setBootStatus(COPY[settingsRef.current.language].loading[statusKey]);
+          },
+          { startInCalibration: !isBrightnessCalibrated() },
+        );
+        if (cancelled) {
+          created.dispose();
+          return;
+        }
+        engine = created;
+        engineRef.current = created;
+        created.setOrientationBlocked(isMobilePortraitBlocked());
+        setBootProgress(100);
+        setBootStatus(COPY[settingsRef.current.language].loading.ready);
+        setBootReady(true);
+      })();
     });
 
     return () => {
       cancelled = true;
-      window.cancelAnimationFrame(raf1);
-      window.cancelAnimationFrame(raf2);
-      timers.forEach((id) => window.clearTimeout(id));
+      window.cancelAnimationFrame(rafId);
       engine?.dispose();
       engineRef.current = null;
     };
-  }, [engineGeneration]);
+  }, [engineGeneration, bootAllowed]);
 
   const mergeMenuSettings = useCallback((menuSettings: SettingsState): GameSettings => {
     const next: GameSettings = {
@@ -304,7 +355,12 @@ export default function App() {
       language: menuSettings.language,
       graphicsQuality: menuSettings.graphicsQuality,
       shadows: menuSettings.shadows,
-      brightnessCalibration: menuSettings.brightness,
+      brightnessCalibration: clampNumber(
+        menuSettings.brightness,
+        0.5,
+        2.4,
+        DEFAULT_SETTINGS.brightnessCalibration,
+      ),
       muted: menuSettings.muteAll,
       masterVolume: menuSettings.masterVolume / 100,
       ambienceVolume: menuSettings.musicVolume / 100,
@@ -386,15 +442,25 @@ export default function App() {
   }, []);
 
   const handleUpdateSettings = useCallback((next: GameSettings) => {
-    document.documentElement.lang = next.language;
-    document.documentElement.dir = next.language === 'fa' ? 'rtl' : 'ltr';
-    settingsRef.current = next;
-    setSettings(next);
-    savePersistedSettings(next);
-    engineRef.current?.updateSettings(next);
+    const normalized: GameSettings = {
+      ...next,
+      brightnessCalibration: clampNumber(
+        next.brightnessCalibration,
+        0.5,
+        2.4,
+        DEFAULT_SETTINGS.brightnessCalibration,
+      ),
+    };
+    document.documentElement.lang = normalized.language;
+    document.documentElement.dir = normalized.language === 'fa' ? 'rtl' : 'ltr';
+    settingsRef.current = normalized;
+    setSettings(normalized);
+    savePersistedSettings(normalized);
+    engineRef.current?.updateSettings(normalized);
   }, []);
 
   const handleConfirmCalibration = useCallback(() => {
+    markBrightnessCalibrated();
     requestMobileFullscreen();
     tryLockLandscapeOrientation();
     engineRef.current?.confirmCalibration();
@@ -407,6 +473,7 @@ export default function App() {
   }, []);
 
   const handleOrientationBlockedChange = useCallback((blocked: boolean) => {
+    setIsOrientationBlocked(blocked);
     engineRef.current?.setOrientationBlocked(blocked);
   }, []);
 
@@ -525,7 +592,10 @@ export default function App() {
     autoStartLoopRef.current = false;
     engineRef.current?.dispose();
     engineRef.current = null;
-    setHud({ ...INITIAL_HUD });
+    setHud({
+      ...INITIAL_HUD,
+      phase: isBrightnessCalibrated() ? 'menu' : 'calibration',
+    });
     setEngineGeneration((gen) => gen + 1);
   }, []);
 
@@ -597,8 +667,17 @@ export default function App() {
           statusText={bootStatus}
           language={settings.language}
           isReady={bootReady}
+          canStartPreload={!isOrientationBlocked}
           onEnterStart={handleLoadingEnterStart}
           onEnter={handleLoadingEnterComplete}
+        />
+      )}
+
+      {hasEnteredHouse && hud.phase === 'calibration' && (
+        <BrightnessCalibrationOverlay
+          settings={settings}
+          onUpdateSettings={handleUpdateSettings}
+          onConfirm={handleConfirmCalibration}
         />
       )}
 

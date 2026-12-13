@@ -32,6 +32,7 @@ export interface ZonePrestageOptions {
   priority?: StagingPriority;
   texturesPerFrame?: number;
   meshesPerFrame?: number;
+  compileShadersAsync?: boolean;
   includeHidden?: boolean;
   forceRewarm?: boolean;
   /** When pre-staging an inactive room, park its shadowless lights at intensity 0 so shader warmup matches the final active light count (default true). */
@@ -196,7 +197,7 @@ export class ZoneManager {
     this.zones.set(entry.id, {
       entry,
       savedIntensities,
-      prestaged: true,
+      prestaged: entry.active,
       parkedLights: [],
     });
     this.applyZoneState(entry.id, entry.active, true);
@@ -227,34 +228,57 @@ export class ZoneManager {
    */
   public prestageZone(
     id: ZoneId,
-    _stager: PredictiveStager,
-    _renderer: THREE.WebGLRenderer,
-    _camera: THREE.Camera,
-    _scene: THREE.Scene,
+    stager: PredictiveStager,
+    renderer: THREE.WebGLRenderer,
+    camera: THREE.Camera,
+    scene: THREE.Scene,
     options?: ZonePrestageOptions,
   ): boolean {
     const stored = this.zones.get(id);
     if (!stored) return false;
+    if (stored.prestaged && !options?.forceRewarm) {
+      options?.onComplete?.();
+      return false;
+    }
     stored.prestaged = true;
-    options?.onComplete?.();
-    return false;
+    return stager.enqueueHiddenCompileWarmup(
+      `prestage_zone:${id}:${options?.forceRewarm ? 'rewarm' : 'init'}`,
+      stored.entry.group,
+      renderer,
+      camera,
+      scene,
+      {
+        tag: id,
+        priority: options?.priority ?? 'normal',
+        texturesPerFrame: options?.texturesPerFrame ?? 2,
+        meshesPerFrame: options?.meshesPerFrame ?? 0,
+        compileShadersAsync: options?.compileShadersAsync ?? false,
+        includeHidden: options?.includeHidden ?? true,
+        filter: options?.filter,
+        onComplete: options?.onComplete,
+      },
+    );
   }
 
-  /**
-   * No-op during gameplay because all subtrees (jumpscare rigs, glass shards, falling books,
-   * 360° inspectables) are now prebuilt and GPU-compiled upfront during the loading screen.
-   */
   public prestageSubtree(
-    _id: string,
-    _root: THREE.Object3D,
-    _stager: PredictiveStager,
-    _renderer: THREE.WebGLRenderer,
-    _camera: THREE.Camera,
-    _scene: THREE.Scene,
+    id: string,
+    root: THREE.Object3D,
+    stager: PredictiveStager,
+    renderer: THREE.WebGLRenderer,
+    camera: THREE.Camera,
+    scene: THREE.Scene,
     options?: ZonePrestageOptions,
   ): boolean {
-    options?.onComplete?.();
-    return false;
+    return stager.enqueueHiddenCompileWarmup(id, root, renderer, camera, scene, {
+      tag: options?.tag ?? 'global',
+      priority: options?.priority ?? 'normal',
+      texturesPerFrame: options?.texturesPerFrame ?? 2,
+      meshesPerFrame: options?.meshesPerFrame ?? 0,
+      compileShadersAsync: options?.compileShadersAsync ?? false,
+      includeHidden: options?.includeHidden ?? true,
+      filter: options?.filter,
+      onComplete: options?.onComplete,
+    });
   }
 
   /**

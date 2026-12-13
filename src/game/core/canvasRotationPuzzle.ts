@@ -181,6 +181,7 @@ export class CanvasRotationPuzzle {
   private celebrationActive = false;
   private celebrationTimer = 0;
   private hoveredDialIndex: number | null = null;
+  private enabled = true;
   private lastRaycastMs = 0;
   private disposed = false;
 
@@ -290,11 +291,13 @@ export class CanvasRotationPuzzle {
       this.audio.registerStoneDialPositionalTarget(idx, dialMesh);
     });
 
-    // Pre-parked completion reward light (invariant light count: never added/removed at runtime)
+    // Pre-parked completion reward light attached to livingRoomGroup so ZoneManager
+    // always tracks & parks it for invariant scene light counts from boot onward.
     this.rewardLight = new THREE.PointLight(0xebd29a, 0, 9.5, 1.65);
     this.rewardLight.position.set(0, 1.95, -4.4);
     this.rewardLight.castShadow = false;
-    this.rootGroup.add(this.rewardLight);
+    this.rewardLight.visible = true;
+    livingRoomGroup.add(this.rewardLight);
 
     // Pre-allocated completion dust motes bursting from the 4 medallions & hallway door
     const posBuf = new Float32Array(DUST_COUNT * 3);
@@ -341,16 +344,46 @@ export class CanvasRotationPuzzle {
     livingRoomGroup.add(this.rootGroup);
   }
 
+  public isEnabled(): boolean {
+    return this.enabled;
+  }
+
+  public getRewardLight(): THREE.PointLight {
+    return this.rewardLight;
+  }
+
+  public setEnabled(enabled: boolean): void {
+    if (this.disposed) return;
+    this.enabled = enabled;
+    this.rootGroup.visible = enabled;
+    if (!enabled) {
+      this.hoveredDialIndex = null;
+      this.rewardLight.intensity = 0;
+      this.dustPoints.visible = false;
+      this.audio.stopAllStoneDialGrinds(false);
+      for (let i = 0; i < this.dials.length; i++) {
+        this.dials[i].dialMesh.layers.disableAll();
+      }
+    } else {
+      for (let i = 0; i < this.dials.length; i++) {
+        const dial = this.dials[i];
+        if (!dial.locked && !this.solved) {
+          dial.dialMesh.layers.enable(1);
+        }
+      }
+    }
+  }
+
   public isSolved(): boolean {
     return this.solved;
   }
 
   public isHovered(): boolean {
-    return this.hoveredDialIndex !== null;
+    return this.enabled && this.hoveredDialIndex !== null;
   }
 
   public getHoveredPrompt(language: Language): HoveredPropInfo | null {
-    if (this.hoveredDialIndex === null || this.solved) return null;
+    if (!this.enabled || this.hoveredDialIndex === null || this.solved) return null;
     const dial = this.dials[this.hoveredDialIndex];
     if (!dial || dial.locked) return null;
     return {
@@ -370,6 +403,7 @@ export class CanvasRotationPuzzle {
   ): boolean {
     const prev = this.hoveredDialIndex;
     if (
+      !this.enabled ||
       !roomActive ||
       !allowHover ||
       this.solved ||
@@ -403,7 +437,13 @@ export class CanvasRotationPuzzle {
   }
 
   public interact(): boolean {
-    if (this.solved || this.isResetting || this.hoveredDialIndex === null || this.disposed) {
+    if (
+      !this.enabled ||
+      this.solved ||
+      this.isResetting ||
+      this.hoveredDialIndex === null ||
+      this.disposed
+    ) {
       return false;
     }
     const dial = this.dials[this.hoveredDialIndex];
@@ -522,7 +562,7 @@ export class CanvasRotationPuzzle {
   }
 
   public update(dt: number) {
-    if (this.disposed) return;
+    if (!this.enabled || this.disposed) return;
 
     let anyAnimating = false;
     for (let i = 0; i < this.dials.length; i++) {
@@ -657,9 +697,12 @@ export class CanvasRotationPuzzle {
   public dispose() {
     if (this.disposed) return;
     this.disposed = true;
+    this.enabled = false;
     this.audio.stopAllStoneDialGrinds(true);
     this.celebrationActive = false;
     this.rewardLight.intensity = 0;
+    this.rewardLight.removeFromParent();
+    this.rootGroup.removeFromParent();
     this.dustGeo.dispose();
     this.dustMat.dispose();
     for (let i = 0; i < this.geometriesToDispose.length; i++) {
